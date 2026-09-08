@@ -2,6 +2,8 @@ backend/.env
 bug/
 ref/
 node_modules/
+dist/
+frontend/dist/
 *.log
 .DS_Store
 Thumbs.db

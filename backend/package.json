@@ -1,6 +1,7 @@
 {
   "name": "midnight-meridian-backend",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Backend POS Midnight Meridian",
   "main": "server.js",
   "scripts": {
