@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import client from "../api/client";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/AuthContext";
+import { formatDate, getApiErrorMessage } from "../utils/format";
 
 const emptyForm = {
   username: "",
@@ -75,6 +76,10 @@ export default function Pengguna() {
       toast.error("Password wajib diisi untuk pengguna baru.");
       return;
     }
+    if (form.password && form.password.length < 6) {
+      toast.error("Password minimal 6 karakter.");
+      return;
+    }
     if (form.password && form.password !== form.confirm_password) {
       toast.error("Password dan konfirmasi password tidak cocok.");
       return;
@@ -98,11 +103,7 @@ export default function Pengguna() {
       closeModal();
       await fetchUsers();
     } catch (err) {
-      toast.error(
-        err.response?.data?.error ||
-          err.response?.data?.message ||
-          "Gagal menyimpan pengguna.",
-      );
+      toast.error(getApiErrorMessage(err, "Gagal menyimpan pengguna."));
     } finally {
       setSaving(false);
     }
@@ -117,18 +118,9 @@ export default function Pengguna() {
         newStatus ? "Pengguna diaktifkan." : "Pengguna dinonaktifkan.",
       );
       await fetchUsers();
-    } catch {
-      toast.error("Gagal mengubah status pengguna.");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Gagal mengubah status pengguna."));
     }
-  };
-
-  const formatDate = (iso) => {
-    if (!iso) return "-";
-    return new Date(iso).toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    });
   };
 
   return (

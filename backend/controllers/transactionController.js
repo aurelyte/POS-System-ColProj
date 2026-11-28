@@ -1,17 +1,39 @@
-const pool = require("../config/db");
+const pool = require('../config/db');
+const {
+  parsePagination,
+  parsePositiveInt,
+  parseFiniteNumber,
+  isValidDateString,
+  roundCurrency,
+} = require('../utils/validators');
+
+const TRANSACTION_TAX_PERCENT = 10;
+const TRANSACTION_DISCOUNT_PERCENT = 0;
 
 // GET /api/transactions
 const getTransactions = async (req, res) => {
   try {
-    const { date, search, page = 1, limit = 20 } = req.query;
-    const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const { date, search } = req.query;
+
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      return res.status(400).json({ success: false, error: pagination.error });
+    }
+    const { page, limit, offset } = pagination;
+
+    if (date !== undefined && date !== '' && !isValidDateString(date)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Format tanggal tidak valid. Gunakan YYYY-MM-DD.',
+      });
+    }
 
     const conditions = [];
     const values = [];
     let idx = 1;
 
     if (date) {
-      conditions.push(`DATE(t.created_at) = $${idx++}`);
+      conditions.push(`DATE(t.created_at) = $${idx++}::date`);
       values.push(date);
     }
 
@@ -21,16 +43,15 @@ const getTransactions = async (req, res) => {
       idx += 1;
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    // Total count for pagination
     const countResult = await pool.query(
       `SELECT COUNT(*) AS total FROM transactions t ${whereClause}`,
-      values,
+      values
     );
     const total = parseInt(countResult.rows[0].total, 10);
 
-    values.push(parseInt(limit, 10));
+    values.push(limit);
     values.push(offset);
 
     const result = await pool.query(
@@ -57,7 +78,7 @@ const getTransactions = async (req, res) => {
        ${whereClause}
        ORDER BY t.created_at DESC
        LIMIT $${idx++} OFFSET $${idx++}`,
-      values,
+      values
     );
 
     return res.status(200).json({
@@ -65,23 +86,24 @@ const getTransactions = async (req, res) => {
       data: result.rows,
       pagination: {
         total,
-        page: parseInt(page, 10),
-        limit: parseInt(limit, 10),
-        total_pages: Math.ceil(total / parseInt(limit, 10)),
+        page,
+        limit,
+        total_pages: Math.ceil(total / limit),
       },
     });
   } catch (err) {
-    console.error("getTransactions error:", err);
-    return res
-      .status(500)
-      .json({ success: false, error: "Terjadi kesalahan pada server." });
+    console.error('getTransactions error:', err);
+    return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   }
 };
 
 // GET /api/transactions/:id
 const getTransactionById = async (req, res) => {
   try {
-    const { id } = req.params;
+    const txId = parsePositiveInt(req.params.id);
+    if (txId === null) {
+      return res.status(400).json({ success: false, error: 'ID transaksi tidak valid.' });
+    }
 
     const txResult = await pool.query(
       `SELECT
@@ -105,13 +127,11 @@ const getTransactionById = async (req, res) => {
        FROM transactions t
        JOIN users u ON t.cashier_id = u.id
        WHERE t.id = $1`,
-      [id],
+      [txId]
     );
 
     if (txResult.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, error: "Transaksi tidak ditemukan." });
+      return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan.' });
     }
 
     return res.status(200).json({
@@ -119,102 +139,95 @@ const getTransactionById = async (req, res) => {
       data: txResult.rows[0],
     });
   } catch (err) {
-    console.error("getTransactionById error:", err);
-    return res
-      .status(500)
-      .json({ success: false, error: "Terjadi kesalahan pada server." });
+    console.error('getTransactionById error:', err);
+    return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   }
 };
 
 // POST /api/transactions
 const createTransaction = async (req, res) => {
+  const { customer_name, items, payment_amount, notes } = req.body;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ success: false, error: 'Items tidak boleh kosong.' });
+  }
+
+  if (payment_amount === undefined || payment_amount === null) {
+    return res.status(400).json({ success: false, error: 'Jumlah pembayaran wajib diisi.' });
+  }
+
+  const paymentAmt = parseFiniteNumber(payment_amount);
+  if (paymentAmt === null || paymentAmt < 0) {
+    return res.status(400).json({ success: false, error: 'Jumlah pembayaran tidak valid.' });
+  }
+
+  // Merge duplicate product_ids so stock validation and return lookups stay consistent
+  const aggregatedQty = new Map();
+  for (const item of items) {
+    const productId = parsePositiveInt(item?.product_id);
+    const qty = parsePositiveInt(item?.quantity);
+
+    if (productId === null || qty === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'Setiap item harus memiliki product_id dan quantity yang valid.',
+      });
+    }
+
+    aggregatedQty.set(productId, (aggregatedQty.get(productId) || 0) + qty);
+  }
+
+  const requestedProductIds = Array.from(aggregatedQty.keys());
   const client = await pool.connect();
+  let inTransaction = false;
+
   try {
-    const {
-      customer_name,
-      items,
-      payment_amount,
-      notes,
-    } = req.body;
-    const discount_percent = 0; // discount is product-level, not transaction-level
-    const tax_percent = 10; // Hardcoded to 10% as per requirements
+    await client.query('BEGIN');
+    inTransaction = true;
 
-    // ── Validate input ────────────────────────────────────────────────────────
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Items tidak boleh kosong." });
-    }
+    const productsResult = await client.query(
+      `SELECT id, name, brand, price, discount_percent, stock
+       FROM products
+       WHERE id = ANY($1::int[]) AND is_active = TRUE
+       ORDER BY id ASC
+       FOR UPDATE`,
+      [requestedProductIds]
+    );
 
-    if (payment_amount === undefined || payment_amount === null) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Jumlah pembayaran wajib diisi." });
-    }
-
-    const discountPct = parseFloat(discount_percent) || 0;
-    const taxPct = parseFloat(tax_percent) || 0;
-    const paymentAmt = parseFloat(payment_amount);
-
-    if (discountPct < 0 || discountPct > 100) {
-      return res.status(400).json({
-        success: false,
-        error: "Persentase diskon harus antara 0 dan 100.",
-      });
-    }
-    if (taxPct < 0 || taxPct > 100) {
-      return res.status(400).json({
-        success: false,
-        error: "Persentase pajak harus antara 0 dan 100.",
-      });
-    }
-
-    // ── Validate & enrich each item ───────────────────────────────────────────
+    const productsById = new Map(productsResult.rows.map((p) => [p.id, p]));
     const enrichedItems = [];
-    for (const item of items) {
-      const { product_id, quantity } = item;
 
-      if (!product_id || !quantity || parseInt(quantity, 10) <= 0) {
-        return res.status(400).json({
-          success: false,
-          error: "Setiap item harus memiliki product_id dan quantity yang valid.",
-        });
-      }
-
-      const qty = parseInt(quantity, 10);
-
-      const productResult = await pool.query(
-        "SELECT id, name, brand, price, discount_percent, stock FROM products WHERE id = $1 AND is_active = TRUE",
-        [product_id],
-      );
-
-      if (productResult.rowCount === 0) {
+    for (const [productId, qty] of aggregatedQty.entries()) {
+      const product = productsById.get(productId);
+      if (!product) {
+        await client.query('ROLLBACK');
+        inTransaction = false;
         return res.status(404).json({
           success: false,
-          error: `Produk dengan ID ${product_id} tidak ditemukan atau tidak aktif.`,
+          error: `Produk dengan ID ${productId} tidak ditemukan atau tidak aktif.`,
         });
       }
 
-      const product = productResult.rows[0];
-
       if (product.stock < qty) {
+        await client.query('ROLLBACK');
+        inTransaction = false;
         return res.status(400).json({
           success: false,
           error: `Stok produk "${product.name}" tidak mencukupi. Stok tersedia: ${product.stock}, diminta: ${qty}.`,
         });
       }
 
-      // Use product's own discount_percent
+      const unitPrice = parseFloat(product.price);
       const productDiscount = parseFloat(product.discount_percent) || 0;
-      const base = parseFloat(product.price) * qty;
-      const itemDiscAmount = base * (productDiscount / 100);
-      const itemSubtotal = base - itemDiscAmount;
+      const base = unitPrice * qty;
+      const itemDiscAmount = roundCurrency(base * (productDiscount / 100));
+      const itemSubtotal = roundCurrency(base - itemDiscAmount);
 
       enrichedItems.push({
         product_id: product.id,
         product_name: product.name,
         product_brand: product.brand,
-        unit_price: parseFloat(product.price),
+        unit_price: unitPrice,
         quantity: qty,
         item_discount_percent: productDiscount,
         item_discount_amount: itemDiscAmount,
@@ -222,34 +235,38 @@ const createTransaction = async (req, res) => {
       });
     }
 
-    // ── Calculate totals ──────────────────────────────────────────────────────
-    const cartSubtotal = enrichedItems.reduce((sum, i) => sum + i.subtotal, 0);
-    const globalDiscountAmount = cartSubtotal * (discountPct / 100);
-    const afterDiscount = cartSubtotal - globalDiscountAmount;
-    const taxAmount = afterDiscount * (taxPct / 100);
-    const totalAmount = afterDiscount + taxAmount;
+    const cartSubtotal = roundCurrency(enrichedItems.reduce((sum, i) => sum + i.subtotal, 0));
+    const globalDiscountAmount = roundCurrency(cartSubtotal * (TRANSACTION_DISCOUNT_PERCENT / 100));
+    const afterDiscount = roundCurrency(cartSubtotal - globalDiscountAmount);
+    const taxAmount = roundCurrency(afterDiscount * (TRANSACTION_TAX_PERCENT / 100));
+    const totalAmount = roundCurrency(afterDiscount + taxAmount);
 
     if (paymentAmt < totalAmount) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
       return res.status(400).json({
         success: false,
         error: `Jumlah pembayaran (${paymentAmt}) kurang dari total transaksi (${totalAmount.toFixed(2)}).`,
       });
     }
 
-    const changeAmount = paymentAmt - totalAmount;
+    const changeAmount = roundCurrency(paymentAmt - totalAmount);
 
-    // ── Generate transaction number ────────────────────────────────────────────
-    const today = new Date();
-    const dateStr = today.toISOString().slice(0, 10).replace(/-/g, "");
-
-    const countResult = await pool.query(
-      `SELECT COUNT(*) AS cnt FROM transactions WHERE DATE(created_at) = CURRENT_DATE`,
+    // Serialize sequence allocation per day inside the DB transaction
+    await client.query('SELECT pg_advisory_xact_lock(1001)');
+    const seqResult = await client.query(
+      `SELECT
+         TO_CHAR(CURRENT_DATE, 'YYYYMMDD') AS date_str,
+         COALESCE(
+           MAX(CAST(SPLIT_PART(transaction_number, '-', 2) AS INTEGER)),
+           0
+         ) AS max_seq
+       FROM transactions
+       WHERE transaction_number LIKE 'TRX' || TO_CHAR(CURRENT_DATE, 'YYYYMMDD') || '-%'`
     );
-    const sequence = parseInt(countResult.rows[0].cnt, 10) + 1;
-    const transactionNumber = `TRX${dateStr}-${String(sequence).padStart(4, "0")}`;
-
-    // ── Database transaction ──────────────────────────────────────────────────
-    await client.query("BEGIN");
+    const { date_str: dateStr, max_seq: maxSeq } = seqResult.rows[0];
+    const sequence = parseInt(maxSeq, 10) + 1;
+    const transactionNumber = `TRX${dateStr}-${String(sequence).padStart(4, '0')}`;
 
     const txInsert = await client.query(
       `INSERT INTO transactions
@@ -261,40 +278,42 @@ const createTransaction = async (req, res) => {
       [
         transactionNumber,
         req.user.id,
-        customer_name || null,
+        typeof customer_name === 'string' && customer_name.trim() !== ''
+          ? customer_name.trim()
+          : null,
         cartSubtotal,
-        discountPct,
+        TRANSACTION_DISCOUNT_PERCENT,
         globalDiscountAmount,
-        taxPct,
+        TRANSACTION_TAX_PERCENT,
         taxAmount,
         totalAmount,
         paymentAmt,
         changeAmount,
-        notes || null,
-        JSON.stringify(enrichedItems) // Save directly as JSONB
-      ],
+        typeof notes === 'string' && notes.trim() !== '' ? notes.trim() : null,
+        JSON.stringify(enrichedItems),
+      ]
     );
 
-    // Update stocks
     for (const item of enrichedItems) {
       await client.query(
-        "UPDATE products SET stock = stock - $1, updated_at = NOW() WHERE id = $2",
-        [item.quantity, item.product_id],
+        'UPDATE products SET stock = stock - $1, updated_at = NOW() WHERE id = $2',
+        [item.quantity, item.product_id]
       );
     }
 
-    await client.query("COMMIT");
+    await client.query('COMMIT');
+    inTransaction = false;
 
     return res.status(201).json({
       success: true,
       data: txInsert.rows[0],
     });
   } catch (err) {
-    await client.query("ROLLBACK");
-    console.error("createTransaction error:", err);
-    return res
-      .status(500)
-      .json({ success: false, error: "Terjadi kesalahan pada server." });
+    if (inTransaction) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+    console.error('createTransaction error:', err);
+    return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   } finally {
     client.release();
   }
@@ -303,7 +322,10 @@ const createTransaction = async (req, res) => {
 // GET /api/transactions/:id/receipt
 const getReceipt = async (req, res) => {
   try {
-    const { id } = req.params;
+    const txId = parsePositiveInt(req.params.id);
+    if (txId === null) {
+      return res.status(400).json({ success: false, error: 'ID transaksi tidak valid.' });
+    }
 
     const txResult = await pool.query(
       `SELECT
@@ -327,13 +349,11 @@ const getReceipt = async (req, res) => {
        FROM transactions t
        JOIN users u ON t.cashier_id = u.id
        WHERE t.id = $1`,
-      [id],
+      [txId]
     );
 
     if (txResult.rowCount === 0) {
-      return res
-        .status(404)
-        .json({ success: false, error: "Transaksi tidak ditemukan." });
+      return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan.' });
     }
 
     const transaction = txResult.rows[0];
@@ -341,7 +361,7 @@ const getReceipt = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        store_name: "Sistem Kasir Midnight Meridian",
+        store_name: 'Sistem Kasir Midnight Meridian',
         receipt: {
           transaction_number: transaction.transaction_number,
           date: transaction.created_at,
@@ -362,10 +382,8 @@ const getReceipt = async (req, res) => {
       },
     });
   } catch (err) {
-    console.error("getReceipt error:", err);
-    return res
-      .status(500)
-      .json({ success: false, error: "Terjadi kesalahan pada server." });
+    console.error('getReceipt error:', err);
+    return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   }
 };
 

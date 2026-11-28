@@ -3,23 +3,12 @@ import client from "../api/client";
 import toast from "react-hot-toast";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-
-function formatRupiah(number) {
-  const num = Number(number) || 0;
-  return "Rp " + num.toLocaleString("id-ID");
-}
-
-function formatTime(iso) {
-  if (!iso) return "-";
-  return new Date(iso).toLocaleTimeString("id-ID", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function todayDate() {
-  return new Date().toISOString().slice(0, 10);
-}
+import {
+  formatRupiah,
+  formatTime,
+  todayDate,
+  getApiErrorMessage,
+} from "../utils/format";
 
 async function fetchImageDataUrl(url) {
   const response = await fetch(url);
@@ -69,7 +58,7 @@ export default function Laporan() {
       });
       setReportData(res.data?.data || res.data);
     } catch (err) {
-      toast.error(err.response?.data?.message || "Gagal memuat laporan.");
+      toast.error(getApiErrorMessage(err, "Gagal memuat laporan."));
     } finally {
       setLoading(false);
     }
@@ -124,13 +113,17 @@ export default function Laporan() {
     });
 
     // Top products table
-    const topY = doc.lastAutoTable.finalY + 10;
+    let currentY = doc.lastAutoTable.finalY + 10;
+    if (currentY > 250) {
+      doc.addPage();
+      currentY = 20;
+    }
     doc.setFontSize(11);
     doc.setFont("helvetica", "bold");
-    doc.text("Produk Terlaris", 14, topY);
+    doc.text("Produk Terlaris", 14, currentY);
     if (top_products && top_products.length > 0) {
       autoTable(doc, {
-        startY: topY + 4,
+        startY: currentY + 4,
         head: [["Nama Produk", "Merek", "Qty Terjual", "Pendapatan"]],
         body: top_products.map((p) => [
           p.product_name,
@@ -141,24 +134,25 @@ export default function Laporan() {
         styles: { fontSize: 9 },
         headStyles: { fillColor: [79, 70, 229] },
       });
+      currentY = doc.lastAutoTable.finalY + 10;
     } else {
       doc.setFontSize(9);
       doc.setFont("helvetica", "normal");
-      doc.text("Tidak ada data produk terlaris.", 14, topY + 8);
+      doc.text("Tidak ada data produk terlaris.", 14, currentY + 8);
+      currentY += 18;
     }
 
     // Transactions table
-    const trxY = doc.lastAutoTable
-      ? doc.lastAutoTable.finalY + 10
-      : topY + 20;
-    if (trxY > 250) doc.addPage();
-    const trxStartY = trxY > 250 ? 20 : trxY;
+    if (currentY > 250) {
+      doc.addPage();
+      currentY = 20;
+    }
     doc.setFontSize(11);
     doc.setFont("helvetica", "bold");
-    doc.text("Daftar Transaksi", 14, trxStartY);
+    doc.text("Daftar Transaksi", 14, currentY);
     if (transactions && transactions.length > 0) {
       autoTable(doc, {
-        startY: trxStartY + 4,
+        startY: currentY + 4,
         head: [["No. Transaksi", "Waktu", "Kasir", "Items", "Total"]],
         body: transactions.map((t) => [
           t.transaction_number,
@@ -170,24 +164,25 @@ export default function Laporan() {
         styles: { fontSize: 8 },
         headStyles: { fillColor: [79, 70, 229] },
       });
+      currentY = doc.lastAutoTable.finalY + 10;
     } else {
       doc.setFontSize(9);
       doc.setFont("helvetica", "normal");
-      doc.text("Tidak ada transaksi pada tanggal ini.", 14, trxStartY + 8);
+      doc.text("Tidak ada transaksi pada tanggal ini.", 14, currentY + 8);
+      currentY += 18;
     }
 
     // Stock by product table
-    const stockY = doc.lastAutoTable
-      ? doc.lastAutoTable.finalY + 10
-      : trxStartY + 20;
-    if (stockY > 250) doc.addPage();
-    const stockStartY = stockY > 250 ? 20 : stockY;
+    if (currentY > 250) {
+      doc.addPage();
+      currentY = 20;
+    }
     doc.setFontSize(11);
     doc.setFont("helvetica", "bold");
-    doc.text("Sisa Stok Produk", 14, stockStartY);
+    doc.text("Sisa Stok Produk", 14, currentY);
     if (stock_by_product && stock_by_product.length > 0) {
       autoTable(doc, {
-        startY: stockStartY + 4,
+        startY: currentY + 4,
         head: [["Nama Produk", "Kategori", "Total Stok"]],
         body: stock_by_product.map((s) => [
           s.product_name,
@@ -200,7 +195,7 @@ export default function Laporan() {
     } else {
       doc.setFontSize(9);
       doc.setFont("helvetica", "normal");
-      doc.text("Tidak ada data stok produk.", 14, stockStartY + 8);
+      doc.text("Tidak ada data stok produk.", 14, currentY + 8);
     }
 
     doc.save(`laporan-${selectedDate}.pdf`);

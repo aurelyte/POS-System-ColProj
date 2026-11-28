@@ -7,7 +7,6 @@ const PAGE_TITLES = {
   '/transaksi': 'Transaksi',
   '/retur': 'Retur Barang',
   '/produk': 'Manajemen Produk',
-  '/kategori': 'Manajemen Kategori',
   '/pengguna': 'Manajemen Pengguna',
   '/laporan': 'Laporan Harian',
 };

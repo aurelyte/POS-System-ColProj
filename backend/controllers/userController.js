@@ -1,7 +1,9 @@
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
+const { parsePositiveInt } = require('../utils/validators');
 
 const SALT_ROUNDS = 10;
+const VALID_ROLES = new Set(['kasir', 'owner']);
 
 // GET /api/users
 const getUsers = async (req, res) => {
@@ -21,11 +23,22 @@ const createUser = async (req, res) => {
   try {
     const { username, password, full_name, role } = req.body;
 
-    if (!username || !password || !full_name || !role) {
-      return res.status(400).json({ success: false, error: 'Username, password, full_name, dan role wajib diisi.' });
+    if (
+      typeof username !== 'string' ||
+      username.trim() === '' ||
+      typeof password !== 'string' ||
+      password === '' ||
+      typeof full_name !== 'string' ||
+      full_name.trim() === '' ||
+      !role
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'Username, password, full_name, dan role wajib diisi.',
+      });
     }
 
-    if (!['kasir', 'owner'].includes(role)) {
+    if (!VALID_ROLES.has(role)) {
       return res.status(400).json({ success: false, error: 'Role harus berupa kasir atau owner.' });
     }
 
@@ -33,8 +46,10 @@ const createUser = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Password minimal 6 karakter.' });
     }
 
-    // Check duplicate username
-    const existing = await pool.query('SELECT id FROM users WHERE username = $1', [username]);
+    const trimmedUsername = username.trim();
+    const trimmedFullName = full_name.trim();
+
+    const existing = await pool.query('SELECT id FROM users WHERE username = $1', [trimmedUsername]);
     if (existing.rowCount > 0) {
       return res.status(400).json({ success: false, error: 'Username sudah digunakan.' });
     }
@@ -45,7 +60,7 @@ const createUser = async (req, res) => {
       `INSERT INTO users (username, password_hash, full_name, role, is_active)
        VALUES ($1, $2, $3, $4, TRUE)
        RETURNING id, username, full_name, role, is_active, created_at`,
-      [username, passwordHash, full_name, role]
+      [trimmedUsername, passwordHash, trimmedFullName, role]
     );
 
     return res.status(201).json({ success: true, data: result.rows[0] });
@@ -61,15 +76,19 @@ const createUser = async (req, res) => {
 // PUT /api/users/:id
 const updateUser = async (req, res) => {
   try {
-    const { id } = req.params;
+    const userId = parsePositiveInt(req.params.id);
+    if (userId === null) {
+      return res.status(400).json({ success: false, error: 'ID pengguna tidak valid.' });
+    }
+
     const { full_name, role, is_active, password } = req.body;
 
-    const existing = await pool.query('SELECT id FROM users WHERE id = $1', [id]);
+    const existing = await pool.query('SELECT id FROM users WHERE id = $1', [userId]);
     if (existing.rowCount === 0) {
       return res.status(404).json({ success: false, error: 'User tidak ditemukan.' });
     }
 
-    if (role && !['kasir', 'owner'].includes(role)) {
+    if (role !== undefined && !VALID_ROLES.has(role)) {
       return res.status(400).json({ success: false, error: 'Role harus berupa kasir atau owner.' });
     }
 
@@ -77,11 +96,35 @@ const updateUser = async (req, res) => {
     const values = [];
     let idx = 1;
 
-    if (full_name !== undefined) { fields.push(`full_name = $${idx++}`); values.push(full_name); }
-    if (role !== undefined) { fields.push(`role = $${idx++}`); values.push(role); }
-    if (is_active !== undefined) { fields.push(`is_active = $${idx++}`); values.push(is_active); }
+    if (full_name !== undefined) {
+      if (typeof full_name !== 'string' || full_name.trim() === '') {
+        return res.status(400).json({ success: false, error: 'Nama lengkap tidak boleh kosong.' });
+      }
+      fields.push(`full_name = $${idx++}`);
+      values.push(full_name.trim());
+    }
+
+    if (role !== undefined) {
+      fields.push(`role = $${idx++}`);
+      values.push(role);
+    }
+
+    if (is_active !== undefined) {
+      if (typeof is_active !== 'boolean') {
+        return res.status(400).json({ success: false, error: 'is_active harus berupa boolean.' });
+      }
+      if (req.user.id === userId && is_active === false) {
+        return res.status(400).json({
+          success: false,
+          error: 'Tidak dapat menonaktifkan akun Anda sendiri.',
+        });
+      }
+      fields.push(`is_active = $${idx++}`);
+      values.push(is_active);
+    }
+
     if (password !== undefined) {
-      if (password.length < 6) {
+      if (typeof password !== 'string' || password.length < 6) {
         return res.status(400).json({ success: false, error: 'Password minimal 6 karakter.' });
       }
       const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
@@ -93,8 +136,8 @@ const updateUser = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Tidak ada data yang diperbarui.' });
     }
 
-    fields.push(`updated_at = NOW()`);
-    values.push(id);
+    fields.push('updated_at = NOW()');
+    values.push(userId);
 
     const result = await pool.query(
       `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx}
@@ -109,14 +152,19 @@ const updateUser = async (req, res) => {
   }
 };
 
-// DELETE /api/users/:id  (soft delete → is_active = false)
+// DELETE /api/users/:id (soft delete -> is_active = false)
 const deleteUser = async (req, res) => {
   try {
-    const { id } = req.params;
-    const userId = parseInt(id, 10);
+    const userId = parsePositiveInt(req.params.id);
+    if (userId === null) {
+      return res.status(400).json({ success: false, error: 'ID pengguna tidak valid.' });
+    }
 
     if (req.user.id === userId) {
-      return res.status(400).json({ success: false, error: 'Tidak dapat menonaktifkan akun Anda sendiri.' });
+      return res.status(400).json({
+        success: false,
+        error: 'Tidak dapat menonaktifkan akun Anda sendiri.',
+      });
     }
 
     const existing = await pool.query('SELECT id, username FROM users WHERE id = $1', [userId]);

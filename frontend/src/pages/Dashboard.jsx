@@ -1,11 +1,7 @@
 import React, { useEffect, useState } from "react";
 import client from "../api/client";
 import toast from "react-hot-toast";
-
-function formatRupiah(number) {
-  const num = Number(number) || 0;
-  return "Rp " + num.toLocaleString("id-ID");
-}
+import { formatRupiah } from "../utils/format";
 
 function StatCard({ icon, label, value, colorClass }) {
   return (
@@ -78,7 +74,6 @@ export default function Dashboard() {
     today_revenue,
     today_transactions,
     today_items_sold,
-    today_returns,
     total_products,
     low_stock_products,
     recent_transactions,

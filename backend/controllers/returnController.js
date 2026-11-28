@@ -1,10 +1,33 @@
 const pool = require('../config/db');
+const {
+  parsePagination,
+  parsePositiveInt,
+  roundCurrency,
+} = require('../utils/validators');
+
+const VALID_RETURN_TYPES = new Set(['refund', 'exchange']);
+const VALID_CONDITIONS = new Set(['damaged', 'unsuitable', 'other']);
+
+function mapReturnRow(row) {
+  return {
+    ...row,
+    id: `${row.transaction_id}_${row.return_number}`,
+    items: (row.items || []).map((item) => ({
+      ...item,
+      id: item.product_id,
+      transaction_item_id: item.product_id,
+    })),
+  };
+}
 
 // GET /api/returns
 const getReturns = async (req, res) => {
   try {
-    const { page = 1, limit = 20 } = req.query;
-    const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      return res.status(400).json({ success: false, error: pagination.error });
+    }
+    const { page, limit, offset } = pagination;
 
     const countResult = await pool.query('SELECT COUNT(*) AS total FROM returns');
     const total = parseInt(countResult.rows[0].total, 10);
@@ -28,13 +51,12 @@ const getReturns = async (req, res) => {
        JOIN users u ON r.processed_by = u.id
        ORDER BY r.created_at DESC
        LIMIT $1 OFFSET $2`,
-      [parseInt(limit, 10), offset]
+      [limit, offset]
     );
 
-    // Map rows to include 'id' for frontend compatibility if needed
-    const data = result.rows.map(row => ({
+    const data = result.rows.map((row) => ({
       ...row,
-      id: `${row.transaction_id}_${row.return_number}` // Synthetic ID for UI keying
+      id: `${row.transaction_id}_${row.return_number}`,
     }));
 
     return res.status(200).json({
@@ -42,9 +64,9 @@ const getReturns = async (req, res) => {
       data,
       pagination: {
         total,
-        page: parseInt(page, 10),
-        limit: parseInt(limit, 10),
-        total_pages: Math.ceil(total / parseInt(limit, 10)),
+        page,
+        limit,
+        total_pages: Math.ceil(total / limit),
       },
     });
   } catch (err) {
@@ -53,24 +75,29 @@ const getReturns = async (req, res) => {
   }
 };
 
-// GET /api/returns/:syntheticId or /api/returns/:transactionId/:returnNumber
+// GET /api/returns/:id
 const getReturnById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    let transaction_id;
-    let return_number;
+    let transactionId;
+    let returnNumber = null;
 
     if (id.includes('_')) {
-      const parts = id.split('_');
-      transaction_id = parseInt(parts[0], 10);
-      return_number = parts.slice(1).join('_');
+      const sepIdx = id.indexOf('_');
+      transactionId = parsePositiveInt(id.slice(0, sepIdx));
+      returnNumber = id.slice(sepIdx + 1).trim();
+      if (transactionId === null || !returnNumber) {
+        return res.status(400).json({ success: false, error: 'ID retur tidak valid.' });
+      }
     } else {
-      // Fallback
-      transaction_id = parseInt(id, 10);
+      transactionId = parsePositiveInt(id);
+      if (transactionId === null) {
+        return res.status(400).json({ success: false, error: 'ID retur tidak valid.' });
+      }
     }
 
-    let query = `
+    const baseQuery = `
       SELECT
         r.transaction_id,
         r.return_number,
@@ -88,37 +115,23 @@ const getReturnById = async (req, res) => {
       JOIN transactions t ON r.transaction_id = t.id
       JOIN users u ON r.processed_by = u.id
     `;
-    let params = [];
 
-    if (return_number) {
-      query += ` WHERE r.transaction_id = $1 AND r.return_number = $2`;
-      params = [transaction_id, return_number];
-    } else {
-      query += ` WHERE r.transaction_id = $1 LIMIT 1`;
-      params = [transaction_id];
-    }
-
-    const retResult = await pool.query(query, params);
+    const retResult = returnNumber
+      ? await pool.query(`${baseQuery} WHERE r.transaction_id = $1 AND r.return_number = $2`, [
+          transactionId,
+          returnNumber,
+        ])
+      : await pool.query(`${baseQuery} WHERE r.transaction_id = $1 ORDER BY r.created_at DESC LIMIT 1`, [
+          transactionId,
+        ]);
 
     if (retResult.rowCount === 0) {
       return res.status(404).json({ success: false, error: 'Data retur tidak ditemukan.' });
     }
 
-    const row = retResult.rows[0];
-    const data = {
-      ...row,
-      id: `${row.transaction_id}_${row.return_number}`,
-      // Map returned items to have transaction_item_id and id for compatibility
-      items: (row.items || []).map(item => ({
-        ...item,
-        id: item.product_id,
-        transaction_item_id: item.product_id
-      }))
-    };
-
     return res.status(200).json({
       success: true,
-      data
+      data: mapReturnRow(retResult.rows[0]),
     });
   } catch (err) {
     console.error('getReturnById error:', err);
@@ -128,36 +141,71 @@ const getReturnById = async (req, res) => {
 
 // POST /api/returns
 const createReturn = async (req, res) => {
+  const { transaction_id, return_reason, return_type, items, notes } = req.body;
+
+  const parsedTxId = parsePositiveInt(transaction_id);
+  if (parsedTxId === null) {
+    return res.status(400).json({ success: false, error: 'transaction_id tidak valid atau wajib diisi.' });
+  }
+  if (typeof return_reason !== 'string' || return_reason.trim() === '') {
+    return res.status(400).json({ success: false, error: 'Alasan retur wajib diisi.' });
+  }
+  if (!return_type || !VALID_RETURN_TYPES.has(return_type)) {
+    return res.status(400).json({ success: false, error: 'return_type harus refund atau exchange.' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ success: false, error: 'Items retur tidak boleh kosong.' });
+  }
+
+  const normalizedInputItems = [];
+  for (const item of items) {
+    const productId = parsePositiveInt(item?.transaction_item_id);
+    const qty = parsePositiveInt(item?.quantity);
+    const condition = item?.condition;
+
+    if (productId === null || qty === null || !condition) {
+      return res.status(400).json({
+        success: false,
+        error: 'Setiap item retur harus memiliki transaction_item_id, quantity (> 0), dan condition.',
+      });
+    }
+    if (!VALID_CONDITIONS.has(condition)) {
+      return res.status(400).json({
+        success: false,
+        error: 'condition harus damaged, unsuitable, atau other.',
+      });
+    }
+
+    normalizedInputItems.push({
+      productId,
+      qty,
+      condition,
+      notes: typeof item.notes === 'string' && item.notes.trim() !== '' ? item.notes.trim() : null,
+    });
+  }
+
   const client = await pool.connect();
+  let inTransaction = false;
+
   try {
-    const { transaction_id, return_reason, return_type, items, notes } = req.body;
+    await client.query('BEGIN');
+    inTransaction = true;
 
-    // ── Validate input ────────────────────────────────────────────────────────
-    if (!transaction_id) {
-      return res.status(400).json({ success: false, error: 'transaction_id wajib diisi.' });
-    }
-    if (!return_reason) {
-      return res.status(400).json({ success: false, error: 'Alasan retur wajib diisi.' });
-    }
-    if (!return_type || !['refund', 'exchange'].includes(return_type)) {
-      return res.status(400).json({ success: false, error: 'return_type harus refund atau exchange.' });
-    }
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ success: false, error: 'Items retur tidak boleh kosong.' });
-    }
-
-    // ── Validate transaction ──────────────────────────────────────────────────
-    const txResult = await pool.query(
-      'SELECT id, status, items FROM transactions WHERE id = $1',
-      [transaction_id]
+    const txResult = await client.query(
+      'SELECT id, status, items FROM transactions WHERE id = $1 FOR UPDATE',
+      [parsedTxId]
     );
 
     if (txResult.rowCount === 0) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
       return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan.' });
     }
 
     const transaction = txResult.rows[0];
     if (!['completed', 'partially_returned'].includes(transaction.status)) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
       return res.status(400).json({
         success: false,
         error: `Transaksi dengan status "${transaction.status}" tidak dapat diretur.`,
@@ -166,102 +214,79 @@ const createReturn = async (req, res) => {
 
     const txItems = transaction.items || [];
 
-    // Query existing approved returns to verify quantity limits
-    const existingReturnsResult = await pool.query(
+    const existingReturnsResult = await client.query(
       `SELECT items FROM returns WHERE transaction_id = $1 AND status = 'approved'`,
-      [transaction_id]
+      [parsedTxId]
     );
 
-    const returnedQuantities = {}; // product_id -> quantity
+    const returnedQuantities = {};
     for (const rRow of existingReturnsResult.rows) {
-      const rItems = rRow.items || [];
-      for (const rItem of rItems) {
-        returnedQuantities[rItem.product_id] = (returnedQuantities[rItem.product_id] || 0) + parseInt(rItem.quantity, 10);
+      for (const rItem of rRow.items || []) {
+        const pid = rItem.product_id;
+        returnedQuantities[pid] = (returnedQuantities[pid] || 0) + parseInt(rItem.quantity, 10);
       }
     }
 
-    // ── Validate & enrich return items ────────────────────────────────────────
     const enrichedItems = [];
-
-    for (const item of items) {
-      const { transaction_item_id, quantity, condition, notes: itemNotes } = item;
-
-      if (!transaction_item_id || !quantity || !condition) {
-        return res.status(400).json({
-          success: false,
-          error: 'Setiap item retur harus memiliki transaction_item_id, quantity, dan condition.',
-        });
-      }
-
-      if (!['damaged', 'unsuitable', 'other'].includes(condition)) {
-        return res.status(400).json({
-          success: false,
-          error: 'condition harus damaged, unsuitable, atau other.',
-        });
-      }
-
-      const qty = parseInt(quantity, 10);
-      if (qty <= 0) {
-        return res.status(400).json({ success: false, error: 'Jumlah item retur harus lebih dari 0.' });
-      }
-
-      // Find the purchased item in the transaction items array
-      const productId = parseInt(transaction_item_id, 10);
-      const txItem = txItems.find(tItem => tItem.product_id === productId);
-
+    for (const item of normalizedInputItems) {
+      const txItem = txItems.find((tItem) => tItem.product_id === item.productId);
       if (!txItem) {
+        await client.query('ROLLBACK');
+        inTransaction = false;
         return res.status(400).json({
           success: false,
-          error: `Produk dengan ID ${productId} tidak ditemukan dalam transaksi ini.`,
+          error: `Produk dengan ID ${item.productId} tidak ditemukan dalam transaksi ini.`,
         });
       }
 
-      const previouslyReturned = returnedQuantities[productId] || 0;
-      if (qty + previouslyReturned > txItem.quantity) {
+      const previouslyReturned = returnedQuantities[item.productId] || 0;
+      if (item.qty + previouslyReturned > txItem.quantity) {
+        await client.query('ROLLBACK');
+        inTransaction = false;
         return res.status(400).json({
           success: false,
-          error: `Jumlah retur (${qty + previouslyReturned}) melebihi jumlah pembelian asli (${txItem.quantity}) untuk produk "${txItem.product_name}".`,
+          error: `Jumlah retur (${item.qty + previouslyReturned}) melebihi jumlah pembelian asli (${txItem.quantity}) untuk produk "${txItem.product_name}".`,
         });
       }
 
-      // Calculate refund based on condition
-      let deductionRate = 0;
-      let refundMultiplier = 1.0;
-
-      if (condition === 'damaged') {
-        deductionRate = 30;
-        refundMultiplier = 0.70;
-      }
-
-      const refundAmount = parseFloat(txItem.unit_price) * qty * refundMultiplier;
+      const isDamaged = item.condition === 'damaged';
+      const deductionRate = isDamaged ? 30 : 0;
+      const refundMultiplier = isDamaged ? 0.7 : 1.0;
+      const refundAmount = roundCurrency(parseFloat(txItem.unit_price) * item.qty * refundMultiplier);
 
       enrichedItems.push({
         product_id: txItem.product_id,
         product_name: txItem.product_name,
-        quantity: qty,
+        quantity: item.qty,
         unit_price: parseFloat(txItem.unit_price),
-        condition,
+        condition: item.condition,
         deduction_rate: deductionRate,
         refund_amount: refundAmount,
-        notes: itemNotes || null,
+        notes: item.notes,
       });
 
-      // Update the returned quantities map for checks during this transaction run
-      returnedQuantities[productId] = previouslyReturned + qty;
+      returnedQuantities[item.productId] = previouslyReturned + item.qty;
     }
 
-    const totalRefund = enrichedItems.reduce((sum, i) => sum + i.refund_amount, 0);
-
-    // ── Generate return number ────────────────────────────────────────────────
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const countResult = await pool.query(
-      `SELECT COUNT(*) AS cnt FROM returns WHERE DATE(created_at) = CURRENT_DATE`
+    const totalRefund = roundCurrency(
+      enrichedItems.reduce((sum, i) => sum + i.refund_amount, 0)
     );
-    const sequence = parseInt(countResult.rows[0].cnt, 10) + 1;
-    const returnNumber = `RET${dateStr}-${String(sequence).padStart(4, '0')}`;
 
-    // ── Database transaction ──────────────────────────────────────────────────
-    await client.query('BEGIN');
+    // Serialize sequence allocation per day inside the DB transaction
+    await client.query('SELECT pg_advisory_xact_lock(1002)');
+    const seqResult = await client.query(
+      `SELECT
+         TO_CHAR(CURRENT_DATE, 'YYYYMMDD') AS date_str,
+         COALESCE(
+           MAX(CAST(SPLIT_PART(return_number, '-', 2) AS INTEGER)),
+           0
+         ) AS max_seq
+       FROM returns
+       WHERE return_number LIKE 'RET' || TO_CHAR(CURRENT_DATE, 'YYYYMMDD') || '-%'`
+    );
+    const { date_str: dateStr, max_seq: maxSeq } = seqResult.rows[0];
+    const sequence = parseInt(maxSeq, 10) + 1;
+    const returnNumber = `RET${dateStr}-${String(sequence).padStart(4, '0')}`;
 
     const retInsert = await client.query(
       `INSERT INTO returns
@@ -270,18 +295,17 @@ const createReturn = async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, $6, 'approved', $7, $8)
        RETURNING *`,
       [
-        transaction_id,
+        parsedTxId,
         returnNumber,
         req.user.id,
-        return_reason,
+        return_reason.trim(),
         return_type,
         totalRefund,
-        notes || null,
-        JSON.stringify(enrichedItems)
+        typeof notes === 'string' && notes.trim() !== '' ? notes.trim() : null,
+        JSON.stringify(enrichedItems),
       ]
     );
 
-    // Return stock to inventory
     for (const item of enrichedItems) {
       if (item.product_id) {
         await client.query(
@@ -291,38 +315,37 @@ const createReturn = async (req, res) => {
       }
     }
 
-    // ── Determine new transaction status ──────────────────────────────────────
-    const fullyReturned = txItems.every(tItem => {
+    const fullyReturned = txItems.every((tItem) => {
       const returned = returnedQuantities[tItem.product_id] || 0;
       return returned >= tItem.quantity;
     });
 
     const newStatus = fullyReturned ? 'fully_returned' : 'partially_returned';
-    await client.query(
-      'UPDATE transactions SET status = $1 WHERE id = $2',
-      [newStatus, transaction_id]
-    );
+    await client.query('UPDATE transactions SET status = $1 WHERE id = $2', [newStatus, parsedTxId]);
 
     await client.query('COMMIT');
+    inTransaction = false;
 
     const resultRow = retInsert.rows[0];
     const responseData = {
       ...resultRow,
       id: `${resultRow.transaction_id}_${resultRow.return_number}`,
-      items: enrichedItems.map(item => ({
+      items: enrichedItems.map((item) => ({
         ...item,
         id: item.product_id,
-        transaction_item_id: item.product_id
+        transaction_item_id: item.product_id,
       })),
-      transaction_status: newStatus
+      transaction_status: newStatus,
     };
 
     return res.status(201).json({
       success: true,
-      data: responseData
+      data: responseData,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (inTransaction) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
     console.error('createReturn error:', err);
     return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   } finally {

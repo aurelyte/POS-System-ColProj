@@ -1,11 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import client from "../api/client";
 import toast from "react-hot-toast";
-
-function formatRupiah(number) {
-  const num = Number(number) || 0;
-  return "Rp " + num.toLocaleString("id-ID");
-}
+import { formatRupiah, getApiErrorMessage } from "../utils/format";
 
 const emptyForm = {
   name: "",
@@ -77,9 +73,12 @@ export default function Produk() {
       brand: product.brand || "",
       model_type: product.model_type || "",
       category_id: product.category_id ? String(product.category_id) : "",
-      price: product.price ?? "",
-      stock: product.stock ?? "",
-      warranty_months: product.warranty_months ?? "",
+      price: product.price !== undefined && product.price !== null ? String(product.price) : "",
+      stock: product.stock !== undefined && product.stock !== null ? String(product.stock) : "",
+      warranty_months:
+        product.warranty_months !== undefined && product.warranty_months !== null
+          ? String(product.warranty_months)
+          : "",
       discount_percent: product.discount_percent ?? 0,
     });
     setShowModal(true);
@@ -95,8 +94,25 @@ export default function Produk() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.brand.trim() || !form.price || !form.stock) {
+    if (
+      !form.name.trim() ||
+      !form.brand.trim() ||
+      form.price === "" ||
+      form.stock === ""
+    ) {
       toast.error("Nama, merek, harga, dan stok wajib diisi.");
+      return;
+    }
+    if (!form.category_id) {
+      toast.error("Kategori wajib dipilih.");
+      return;
+    }
+    if (Number(form.price) <= 0) {
+      toast.error("Harga harus lebih dari 0.");
+      return;
+    }
+    if (Number(form.stock) < 0) {
+      toast.error("Stok tidak boleh negatif.");
       return;
     }
     setSaving(true);
@@ -105,7 +121,7 @@ export default function Produk() {
         name: form.name.trim(),
         brand: form.brand.trim(),
         model_type: form.model_type.trim() || null,
-        category_id: form.category_id ? Number(form.category_id) : null,
+        category_id: Number(form.category_id),
         price: Number(form.price),
         stock: Number(form.stock),
         warranty_months:
@@ -122,11 +138,7 @@ export default function Produk() {
       closeModal();
       await fetchData();
     } catch (err) {
-      toast.error(
-        err.response?.data?.error ||
-          err.response?.data?.message ||
-          "Gagal menyimpan produk.",
-      );
+      toast.error(getApiErrorMessage(err, "Gagal menyimpan produk."));
     } finally {
       setSaving(false);
     }
@@ -138,8 +150,8 @@ export default function Produk() {
       await client.put(`/products/${product.id}`, { is_active: newStatus });
       toast.success(newStatus ? "Produk diaktifkan." : "Produk dinonaktifkan.");
       await fetchData();
-    } catch {
-      toast.error("Gagal mengubah status produk.");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Gagal mengubah status produk."));
     }
   };
 

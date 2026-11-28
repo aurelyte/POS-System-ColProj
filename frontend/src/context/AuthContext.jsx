@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState } from "react";
 import client from "../api/client";
+import { getApiErrorMessage } from "../utils/format";
 
 const AuthContext = createContext(null);
 
@@ -26,10 +27,10 @@ export function AuthProvider({ children }) {
       setUser(newUser);
       return { success: true };
     } catch (err) {
-      const message =
-        err.response?.data?.error ||
-        err.response?.data?.message ||
-        "Login gagal. Periksa username dan password.";
+      const message = getApiErrorMessage(
+        err,
+        "Login gagal. Periksa username dan password.",
+      );
       return { success: false, message };
     } finally {
       setLoading(false);

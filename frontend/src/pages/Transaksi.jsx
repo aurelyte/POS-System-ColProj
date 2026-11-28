@@ -2,23 +2,14 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
 import client from "../api/client";
 import toast from "react-hot-toast";
+import {
+  formatRupiah,
+  formatReceiptDateTime,
+  calcItemSubtotal,
+  getApiErrorMessage,
+} from "../utils/format";
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function formatRupiah(n) {
-  return "Rp " + Number(n || 0).toLocaleString("id-ID");
-}
-
-function formatDateTime(dateStr) {
-  const d = new Date(dateStr);
-  const day = String(d.getDate()).padStart(2, "0");
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const year = d.getFullYear();
-  const hour = String(d.getHours()).padStart(2, "0");
-  const minute = String(d.getMinutes()).padStart(2, "0");
-  const second = String(d.getSeconds()).padStart(2, "0");
-  return `${day}/${month}/${year} ${hour}:${minute}:${second}`;
-}
+const TAX_PERCENT = 10;
 
 // ─── Receipt Component ───────────────────────────────────────────────────────
 
@@ -52,7 +43,7 @@ function Receipt({ transaction, onClose }) {
           </div>
           <div className="mt-3 space-y-1 text-xs text-indigo-100">
             <div>No. Transaksi: <span className="font-semibold text-white">{transactionNumber}</span></div>
-            <div>Tanggal: <span className="font-semibold text-white">{t.created_at ? formatDateTime(t.created_at) : '—'}</span></div>
+            <div>Tanggal: <span className="font-semibold text-white">{t.created_at ? formatReceiptDateTime(t.created_at) : '—'}</span></div>
           </div>
         </div>
 
@@ -184,7 +175,6 @@ export default function Transaksi() {
   const [cart, setCart] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategoryId, setFilterCategoryId] = useState("");
-  const [taxPercent, setTaxPercent] = useState(10);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [loading, setLoading] = useState(false);
@@ -230,10 +220,6 @@ export default function Transaksi() {
 
   // ── Cart helpers ────────────────────────────────────────────────────────
 
-  function calcSubtotal(price, qty, discPct) {
-    return Number(price) * qty * (1 - (discPct || 0) / 100);
-  }
-
   function getProductStock(productId) {
     return products.find((p) => p.id === productId)?.stock ?? 0;
   }
@@ -252,7 +238,7 @@ export default function Transaksi() {
             ? {
                 ...i,
                 quantity: i.quantity + 1,
-                subtotal: calcSubtotal(
+                subtotal: calcItemSubtotal(
                   i.unit_price,
                   i.quantity + 1,
                   i.discount_percent,
@@ -275,8 +261,7 @@ export default function Transaksi() {
           unit_price: Number(product.price),
           discount_percent: discPct,
           quantity: 1,
-          subtotal: calcSubtotal(product.price, 1, discPct),
-          stock: product.stock,
+          subtotal: calcItemSubtotal(product.price, 1, discPct),
         },
       ];
     });
@@ -297,7 +282,7 @@ export default function Transaksi() {
           return {
             ...i,
             quantity: newQty,
-            subtotal: calcSubtotal(i.unit_price, newQty, i.discount_percent),
+            subtotal: calcItemSubtotal(i.unit_price, newQty, i.discount_percent),
           };
         })
         .filter(Boolean),
@@ -310,7 +295,6 @@ export default function Transaksi() {
 
   function clearCart() {
     setCart([]);
-    setTaxPercent(10);
     setPaymentAmount("");
     setCustomerName("");
   }
@@ -318,7 +302,7 @@ export default function Transaksi() {
   // ── Calculations ────────────────────────────────────────────────────────
 
   const cartSubtotal = cart.reduce((s, i) => s + i.subtotal, 0);
-  const taxAmount = cartSubtotal * (taxPercent / 100);
+  const taxAmount = cartSubtotal * (TAX_PERCENT / 100);
   const total = cartSubtotal + taxAmount;
   const paid = parseFloat(paymentAmount) || 0;
   const change = Math.max(0, paid - total);
@@ -335,7 +319,7 @@ export default function Transaksi() {
           product_id: i.product_id,
           quantity: i.quantity,
         })),
-        tax_percent: Number(taxPercent),
+        tax_percent: TAX_PERCENT,
         payment_amount: paid,
         customer_name: customerName.trim() || null,
       };
@@ -351,7 +335,10 @@ export default function Transaksi() {
           product_brand: local?.product_brand ?? serverItem.product_brand ?? "",
           unit_price: local?.unit_price ?? serverItem.unit_price ?? 0,
           discount_percent:
-            local?.discount_percent ?? serverItem.discount_percent ?? 0,
+            local?.discount_percent ??
+            serverItem.item_discount_percent ??
+            serverItem.discount_percent ??
+            0,
           quantity: serverItem.quantity ?? local?.quantity ?? 1,
         };
       });
@@ -367,7 +354,7 @@ export default function Transaksi() {
       clearCart();
       fetchInitialData();
     } catch (err) {
-      const msg = err.response?.data?.message || "Transaksi gagal";
+      const msg = getApiErrorMessage(err, "Transaksi gagal");
       toast.error(msg);
       console.error(err);
     } finally {
@@ -397,7 +384,7 @@ export default function Transaksi() {
             <p className="text-sm text-gray-500 mt-0.5">
               Kasir:{" "}
               <span className="font-medium text-indigo-600">
-                {user?.name || user?.username || "—"}
+                {user?.full_name || user?.username || "—"}
               </span>
             </p>
           </div>

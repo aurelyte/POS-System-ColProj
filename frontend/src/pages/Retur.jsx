@@ -1,19 +1,12 @@
 import React, { useState } from 'react';
 import client from '../api/client';
 import toast from 'react-hot-toast';
-
-function formatRupiah(number) {
-  const num = Number(number) || 0;
-  return 'Rp ' + num.toLocaleString('id-ID');
-}
-
-function formatDateTime(iso) {
-  if (!iso) return '-';
-  return new Date(iso).toLocaleString('id-ID', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  });
-}
+import {
+  formatRupiah,
+  formatDateTime,
+  calcReturnItemRefund,
+  getApiErrorMessage,
+} from '../utils/format';
 
 const CONDITION_OPTIONS = [
   { value: 'damaged', label: 'Rusak (Potongan 30%)' },
@@ -23,12 +16,6 @@ const CONDITION_OPTIONS = [
 
 function getTransactionItemId(item) {
   return item?.id ?? item?.transaction_item_id ?? item?.product_id ?? null;
-}
-
-function calcItemRefund(item) {
-  const base = Number(item.unit_price) * Number(item.quantity);
-  if (item.condition === 'damaged') return base * 0.7;
-  return base;
 }
 
 export default function Retur() {
@@ -130,7 +117,7 @@ export default function Retur() {
   };
 
   const totalEstimatedRefund = selectedItems.reduce(
-    (sum, item) => sum + calcItemRefund(item),
+    (sum, item) => sum + calcReturnItemRefund(item),
     0
   );
 
@@ -160,7 +147,7 @@ export default function Retur() {
       setSuccessData(data);
       toast.success('Retur berhasil diproses!');
     } catch (err) {
-      toast.error(err.response?.data?.error || err.response?.data?.message || 'Gagal memproses retur.');
+      toast.error(getApiErrorMessage(err, 'Gagal memproses retur.'));
     } finally {
       setSubmitting(false);
     }
@@ -351,7 +338,7 @@ export default function Retur() {
                               <div className="md:col-span-2 text-xs text-gray-500">
                                 Estimasi refund item ini:{' '}
                                 <span className="font-bold text-green-700">
-                                  {formatRupiah(calcItemRefund(sel))}
+                                  {formatRupiah(calcReturnItemRefund(sel))}
                                 </span>
                               </div>
                             </div>
