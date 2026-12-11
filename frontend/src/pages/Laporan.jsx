@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import client from "../api/client";
 import toast from "react-hot-toast";
 import jsPDF from "jspdf";
