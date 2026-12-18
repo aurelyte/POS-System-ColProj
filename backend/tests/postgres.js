@@ -112,6 +112,7 @@ test('upgrade, bootstrap, access, sale and returns on PostgreSQL', async (t) => 
   const partial = (await api('returns', ret)).data;
   assert.equal(partial.transaction_status, 'partially_returned');
   assert.equal(+partial.total_refund_amount, 70000);
+  assert.equal((await api('transactions/' + tx.id)).data.items[0].remaining, 1);
   assert.equal((await api('returns', { ...ret, items: [item, item] })).status, 400);
   assert.equal(
     (await api('returns', { ...ret, return_type: 'exchange' })).data.transaction_status,

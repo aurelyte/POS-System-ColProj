@@ -123,6 +123,9 @@ const getTransactionById = async (req, res) => {
          t.status,
          t.notes,
          t.items,
+         (SELECT jsonb_agg(item)
+          FROM returns r CROSS JOIN LATERAL jsonb_array_elements(r.items) item
+          WHERE r.transaction_id = t.id AND r.status = 'approved') AS returned_items,
          t.created_at
        FROM transactions t
        JOIN users u ON t.cashier_id = u.id
@@ -134,9 +137,18 @@ const getTransactionById = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Transaksi tidak ditemukan.' });
     }
 
+    const { returned_items, ...transaction } = txResult.rows[0];
     return res.status(200).json({
       success: true,
-      data: txResult.rows[0],
+      data: {
+        ...transaction,
+        items: transaction.items.map(item => ({
+          ...item,
+          remaining: item.quantity - (returned_items || [])
+            .filter(r => r.product_id === item.product_id)
+            .reduce((sum, r) => sum + Number(r.quantity), 0),
+        })),
+      },
     });
   } catch (err) {
     console.error('getTransactionById error:', err);

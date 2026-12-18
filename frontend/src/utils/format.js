@@ -53,12 +53,27 @@ export function getApiErrorMessage(err, fallback) {
   return err?.response?.data?.error || err?.response?.data?.message || fallback;
 }
 
+// Mirror the server's DECIMAL(15,2) rounding at each calculation step.
+export const round = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 export function calcItemSubtotal(price, qty, discPct) {
-  return Number(price) * Number(qty) * (1 - (Number(discPct) || 0) / 100);
+  const gross = price * qty;
+  return round(gross - round(gross * ((Number(discPct) || 0) / 100)));
 }
-
+export function totals(lines) {
+  const subtotal = round(lines.reduce((sum, i) => sum + i.price * i.quantity, 0));
+  const net = round(
+    lines.reduce((sum, i) => sum + calcItemSubtotal(i.price, i.quantity, i.discount_percent), 0),
+  );
+  const tax = round(net * 0.1);
+  return {
+    subtotal,
+    discount: round(subtotal - net),
+    tax,
+    total: round(net + tax),
+    count: lines.reduce((n, i) => n + i.quantity, 0),
+  };
+}
 export function calcReturnItemRefund(item) {
-  const base = Number(item.unit_price) * Number(item.quantity);
-  if (item.condition === 'damaged') return base * 0.7;
-  return base;
+  return round(item.unit_price * item.quantity * (item.condition === 'damaged' ? 0.7 : 1));
 }
+export const conditions = { unsuitable: 'Tidak sesuai', damaged: 'Rusak (−30%)', other: 'Lainnya' };

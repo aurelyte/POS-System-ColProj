@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatRupiah,
   todayDate,
+  totals,
   getApiErrorMessage,
   calcItemSubtotal,
   calcReturnItemRefund,
@@ -25,11 +26,11 @@ describe('frontend/src/utils/format', () => {
   it('getApiErrorMessage prefers backend error, then message, then fallback', () => {
     assert.equal(
       getApiErrorMessage({ response: { data: { error: 'Stok habis', message: 'Other' } } }, 'Fallback'),
-      'Stok habis'
+      'Stok habis',
     );
     assert.equal(
       getApiErrorMessage({ response: { data: { message: 'Legacy msg' } } }, 'Fallback'),
-      'Legacy msg'
+      'Legacy msg',
     );
     assert.equal(getApiErrorMessage({}, 'Fallback'), 'Fallback');
   });
@@ -40,8 +41,27 @@ describe('frontend/src/utils/format', () => {
   });
 
   it('calcReturnItemRefund applies 30% deduction only for damaged condition', () => {
-    assert.equal(calcReturnItemRefund({ unit_price: 200000, quantity: 2, condition: 'damaged' }), 280000);
-    assert.equal(calcReturnItemRefund({ unit_price: 200000, quantity: 2, condition: 'unsuitable' }), 400000);
+    assert.equal(
+      calcReturnItemRefund({ unit_price: 200000, quantity: 2, condition: 'damaged' }),
+      280000,
+    );
+    assert.equal(
+      calcReturnItemRefund({ unit_price: 200000, quantity: 2, condition: 'unsuitable' }),
+      400000,
+    );
     assert.equal(calcReturnItemRefund({ unit_price: 200000, quantity: 2, condition: 'other' }), 400000);
   });
+});
+
+it('keeps checkout totals in sync with line discounts and server rounding', () => {
+  assert.deepEqual(totals([]), { subtotal: 0, discount: 0, tax: 0, total: 0, count: 0 });
+  assert.deepEqual(
+    totals([
+      { price: '100000', quantity: 2, discount_percent: '10.00' },
+      { price: 50000, quantity: 1 },
+    ]),
+    { subtotal: 250000, discount: 20000, tax: 23000, total: 253000, count: 3 },
+  );
+  assert.equal(calcItemSubtotal(100.05, 1, 10), 90.04);
+  assert.equal(calcReturnItemRefund({ unit_price: 100.03, quantity: 1, condition: 'damaged' }), 70.02);
 });
