@@ -1,7 +1,8 @@
+const pool = require('../config/db');
 const jwt = require('jsonwebtoken');
 const { getJwtSecret } = require('../utils/validators');
 
-const auth = (req, res, next) => {
+const auth = async (req, res, next) => {
   const authHeader = req.headers.authorization || req.headers.Authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -16,15 +17,17 @@ const auth = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, getJwtSecret());
-    req.user = {
-      id: decoded.id,
-      username: decoded.username,
-      full_name: decoded.full_name,
-      role: decoded.role,
-    };
+    const result = await pool.query(
+      'SELECT id, username, full_name, role FROM users WHERE id = $1 AND is_active',
+      [decoded.id]
+    );
+    if (!result.rowCount || result.rows[0].role !== decoded.role) {
+      return res.status(401).json({ success: false, error: 'Sesi berakhir. Silakan masuk kembali.' });
+    }
+    req.user = result.rows[0];
     return next();
   } catch (err) {
-    if (err.status === 500) {
+    if (err.status === 500 || !(err instanceof jwt.JsonWebTokenError)) {
       console.error('Auth configuration error:', err.message);
       return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
     }

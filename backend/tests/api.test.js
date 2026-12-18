@@ -13,7 +13,13 @@ let mockQueryHandler = async () => ({ rows: [], rowCount: 0 });
 let mockConnectHandler = null;
 
 const mockPool = {
-  query: (...args) => mockQueryHandler(...args),
+  query: (sql, params) => {
+    if (sql.includes('FROM users WHERE id = $1 AND is_active')) {
+      const user = [ownerUser, kasirUser].find(u => u.id === params[0]);
+      return Promise.resolve({ rowCount: user ? 1 : 0, rows: [user] });
+    }
+    return mockQueryHandler(sql, params);
+  },
   connect: (...args) => {
     if (mockConnectHandler) return mockConnectHandler(...args);
     return Promise.resolve({

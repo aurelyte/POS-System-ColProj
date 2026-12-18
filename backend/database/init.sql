@@ -130,12 +130,3 @@ SELECT
 FROM returns r
 JOIN users u ON r.processed_by = u.id,
 jsonb_array_elements(r.items) AS item;
-
--- ── Seed Data ─────────────────────────────────────────────────────────────────
-
--- Seed products directly with their static category_id
-INSERT INTO products (name, brand, model_type, price, stock, warranty_months, category_id, discount_percent) VALUES
-('Seiko 5 Sports Automatic', 'Seiko', 'SNXS79K', 2500000, 8, 24, 1, 0),
-('Casio F-91W Digital', 'Casio', 'F-91W', 250000, 20, 12, 2, 10),
-('Samsung Galaxy Watch 6', 'Samsung', 'SM-R930', 3500000, 5, 12, 3, 0)
-ON CONFLICT DO NOTHING;

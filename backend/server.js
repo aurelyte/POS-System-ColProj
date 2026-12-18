@@ -57,13 +57,18 @@ app.use((err, req, res, next) => {
 
 // ── Start server ──────────────────────────────────────────────────────────────
 if (require.main === module) {
-  if (!process.env.JWT_SECRET) {
-    console.warn('Warning: JWT_SECRET is not set. Authentication endpoints will fail until configured.');
+  if (!process.env.JWT_SECRET?.trim()) {
+    throw new Error('JWT_SECRET belum dikonfigurasi.');
   }
   const PORT = parseInt(process.env.PORT, 10) || 5000;
-  app.listen(PORT, () => {
-    console.log(`Sistem Kasir Midnight Meridian running on port ${PORT}`);
-    console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  require('./database/installation').initialize().then(() => {
+    app.listen(PORT, () => {
+      console.log(`Sistem Kasir Midnight Meridian running on port ${PORT}`);
+      console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+    });
+  }).catch((err) => {
+    console.error('Inisialisasi gagal:', err.message);
+    process.exit(1);
   });
 }
 

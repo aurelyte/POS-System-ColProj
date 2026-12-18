@@ -14,7 +14,7 @@ const login = async (req, res) => {
       username.trim() === '' ||
       password === ''
     ) {
-      return res.status(400).json({ success: false, error: 'Username dan password wajib diisi.' });
+      return res.status(400).json({ success: false, error: 'Nama pengguna dan kata sandi wajib diisi.' });
     }
 
     const result = await pool.query(
@@ -23,14 +23,14 @@ const login = async (req, res) => {
     );
 
     if (result.rowCount === 0) {
-      return res.status(401).json({ success: false, error: 'Username atau password salah.' });
+      return res.status(401).json({ success: false, error: 'Nama pengguna atau kata sandi salah.' });
     }
 
     const user = result.rows[0];
     const isMatch = await bcrypt.compare(password, user.password_hash);
 
     if (!isMatch) {
-      return res.status(401).json({ success: false, error: 'Username atau password salah.' });
+      return res.status(401).json({ success: false, error: 'Nama pengguna atau kata sandi salah.' });
     }
 
     const payload = {

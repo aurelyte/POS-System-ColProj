@@ -5,6 +5,14 @@ const { parsePositiveInt } = require('../utils/validators');
 const SALT_ROUNDS = 10;
 const VALID_ROLES = new Set(['kasir', 'owner']);
 
+// Lock all active owners in the same order before removing access. A
+// concurrent change must still leave at least one other active owner.
+const guardOwner = `
+  WITH owners AS MATERIALIZED (
+    SELECT id FROM users WHERE role = 'owner' AND is_active ORDER BY id FOR UPDATE
+  )`;
+const ownerRequired = { success: false, error: 'Harus ada setidaknya satu pemilik aktif.' };
+
 // GET /api/users
 const getUsers = async (req, res) => {
   try {
@@ -34,16 +42,16 @@ const createUser = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        error: 'Username, password, full_name, dan role wajib diisi.',
+        error: 'Nama pengguna, kata sandi, nama lengkap, dan peran wajib diisi.',
       });
     }
 
     if (!VALID_ROLES.has(role)) {
-      return res.status(400).json({ success: false, error: 'Role harus berupa kasir atau owner.' });
+      return res.status(400).json({ success: false, error: 'Pilih peran kasir atau pemilik.' });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ success: false, error: 'Password minimal 6 karakter.' });
+    if (password.trim().length < 6 || Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ success: false, error: 'Kata sandi minimal 6 karakter dan maksimal 72 bita.' });
     }
 
     const trimmedUsername = username.trim();
@@ -51,7 +59,7 @@ const createUser = async (req, res) => {
 
     const existing = await pool.query('SELECT id FROM users WHERE username = $1', [trimmedUsername]);
     if (existing.rowCount > 0) {
-      return res.status(400).json({ success: false, error: 'Username sudah digunakan.' });
+      return res.status(400).json({ success: false, error: 'Nama pengguna sudah digunakan.' });
     }
 
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
@@ -67,7 +75,7 @@ const createUser = async (req, res) => {
   } catch (err) {
     console.error('createUser error:', err);
     if (err.code === '23505') {
-      return res.status(400).json({ success: false, error: 'Username sudah digunakan.' });
+      return res.status(400).json({ success: false, error: 'Nama pengguna sudah digunakan.' });
     }
     return res.status(500).json({ success: false, error: 'Terjadi kesalahan pada server.' });
   }
@@ -85,11 +93,11 @@ const updateUser = async (req, res) => {
 
     const existing = await pool.query('SELECT id FROM users WHERE id = $1', [userId]);
     if (existing.rowCount === 0) {
-      return res.status(404).json({ success: false, error: 'User tidak ditemukan.' });
+      return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
 
     if (role !== undefined && !VALID_ROLES.has(role)) {
-      return res.status(400).json({ success: false, error: 'Role harus berupa kasir atau owner.' });
+      return res.status(400).json({ success: false, error: 'Pilih peran kasir atau pemilik.' });
     }
 
     const fields = [];
@@ -124,8 +132,8 @@ const updateUser = async (req, res) => {
     }
 
     if (password !== undefined) {
-      if (typeof password !== 'string' || password.length < 6) {
-        return res.status(400).json({ success: false, error: 'Password minimal 6 karakter.' });
+      if (typeof password !== 'string' || password.trim().length < 6 || Buffer.byteLength(password) > 72) {
+        return res.status(400).json({ success: false, error: 'Kata sandi minimal 6 karakter dan maksimal 72 bita.' });
       }
       const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
       fields.push(`password_hash = $${idx++}`);
@@ -140,10 +148,13 @@ const updateUser = async (req, res) => {
     values.push(userId);
 
     const result = await pool.query(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx}
+      `${guardOwner}
+       UPDATE users SET ${fields.join(', ')} WHERE id = $${idx}
+       AND (SELECT count(*) FROM owners WHERE id <> $${idx} OR $${idx + 1}) > 0
        RETURNING id, username, full_name, role, is_active, created_at, updated_at`,
-      values
+      [...values, role !== 'kasir' && is_active !== false]
     );
+    if (!result.rowCount) return res.status(400).json(ownerRequired);
 
     return res.status(200).json({ success: true, data: result.rows[0] });
   } catch (err) {
@@ -169,14 +180,17 @@ const deleteUser = async (req, res) => {
 
     const existing = await pool.query('SELECT id, username FROM users WHERE id = $1', [userId]);
     if (existing.rowCount === 0) {
-      return res.status(404).json({ success: false, error: 'User tidak ditemukan.' });
+      return res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan.' });
     }
 
-    await pool.query(
-      'UPDATE users SET is_active = FALSE, updated_at = NOW() WHERE id = $1',
+    const result = await pool.query(
+      `${guardOwner}
+       UPDATE users SET is_active = FALSE, updated_at = NOW() WHERE id = $1
+       AND (SELECT count(*) FROM owners WHERE id <> $1) > 0`,
       [userId]
     );
 
+    if (!result.rowCount) return res.status(400).json(ownerRequired);
     return res.status(200).json({
       success: true,
       data: { message: `User ${existing.rows[0].username} berhasil dinonaktifkan.` },
