@@ -1,280 +1,263 @@
-# Midnight Meridian - Sistem Informasi Kasir
+# Midnight Meridian
 
-Aplikasi Point of Sale (POS) berbasis web untuk operasional kasir dan manajemen toko jam tangan Midnight Meridian.
+Midnight Meridian adalah aplikasi kasir berbasis web untuk toko jam tangan. Kasir dapat mencari produk, menerima pembayaran tunai, mencetak struk, dan memproses retur. Pemilik dapat memantau penjualan, mengelola stok dan akun, serta mengunduh laporan harian.
 
-## Tujuan dan Fitur Utama
+**Instalasi baru dimulai dalam keadaan kosong.** Tidak ada akun bawaan, produk contoh, maupun riwayat transaksi. Administrator server menerbitkan kode sekali pakai agar pemilik dapat membuat akun pertama.
 
-Aplikasi ini mengelola penjualan harian, stok produk, retur barang, akun pengguna, dan pelaporan penjualan dengan pemisahan hak akses antara peran `owner` dan `kasir`.
+![Dasbor penjualan, transaksi terbaru, dan peringatan stok](docs/screenshots/03-dashboard.png)
 
-### 1. Autentikasi dan Kontrol Akses
-- Login menggunakan `username` dan `password` yang diverifikasi terhadap hash `bcryptjs` (10 salt rounds).
-- Otorisasi berbasis JSON Web Token (JWT) dengan masa berlaku default 8 jam (`JWT_EXPIRES_IN`).
-- Peran `kasir` memiliki akses ke halaman Transaksi (`/transaksi`) dan Retur Barang (`/retur`).
-- Peran `owner` memiliki akses ke halaman Dashboard (`/dashboard`), Manajemen Produk (`/produk`), Manajemen Pengguna (`/pengguna`), dan Laporan Harian (`/laporan`).
+[Instalasi Docker](#instalasi-docker) · [Pengembangan lokal](#pengembangan-lokal) · [Akun pertama](#akun-pertama) · [Panduan penggunaan](#panduan-penggunaan) · [Pengujian](#pengujian)
 
-### 2. Dashboard (Owner)
-- Ringkasan pendapatan hari ini, jumlah transaksi hari ini, jumlah barang terjual hari ini, dan total produk aktif.
-- Daftar produk dengan stok menipis (stok kurang dari atau sama dengan 5).
-- Daftar 5 transaksi terbaru.
+## Teknologi dan prasyarat
 
-### 3. Transaksi Penjualan (Kasir)
-- Pencarian produk berdasarkan nama atau merek serta filter kategori (Jam Tangan Analog, Jam Tangan Digital, Smartwatch).
-- Pengelolaan keranjang belanja dengan validasi stok produk.
-- Dukungan diskon per produk (`discount_percent` pada master produk) dan perhitungan pajak otomatis sebesar 10%.
-- Input nama pelanggan (opsional) dan jumlah pembayaran dengan perhitungan kembalian otomatis.
-- Pembuatan nomor transaksi berformat `TRXyyyyMMdd-NNNN` serta pengurangan stok atomik di PostgreSQL menggunakan `BEGIN`, `COMMIT`, dan `ROLLBACK`.
-- Tampilan struk transaksi dengan fitur cetak melalui dialog print browser (`window.print()`).
+| Bagian | Teknologi |
+| --- | --- |
+| Antarmuka | React 18, Vite 5, Tailwind CSS 3, React Router 6, Axios, React Hot Toast, Lucide React |
+| Laporan | jsPDF dan jspdf-autotable |
+| API | Node.js, Express 4, pg, bcryptjs, jsonwebtoken |
+| Penyimpanan | PostgreSQL 15 |
+| Kontainer | Docker Compose, Nginx |
 
-### 4. Retur Barang (Kasir)
-- Pencarian transaksi berdasarkan nomor transaksi (`TRX...`).
-- Pemilihan item retur, jumlah retur (divalidasi agar tidak melebihi sisa jumlah pembelian yang belum diretur), alasan retur, dan tipe retur (`refund` atau `exchange`).
-- Pilihan kondisi barang: `damaged` (potongan 30% dari harga satuan), `unsuitable` (pengembalian penuh), dan `other` (pengembalian penuh).
-- Pembuatan nomor retur berformat `RETyyyyMMdd-NNNN`, pengembalian stok ke inventaris produk, dan pembaruan status transaksi menjadi `partially_returned` atau `fully_returned`.
+Pilih salah satu cara instalasi. Untuk Docker, siapkan Docker Engine dan plugin Docker Compose. Untuk pengembangan lokal, siapkan Node.js 18 atau lebih baru, npm, PostgreSQL 15 serta alat `createdb` dan `psql`. Jalankan perintah dari direktori utama proyek. Contoh perintah menggunakan Bash.
 
-### 5. Manajemen Produk (Owner)
-- Pencarian dan filter daftar produk aktif berdasarkan kategori.
-- Tambah, ubah, dan nonaktifkan produk (soft delete melalui `is_active = FALSE`).
-- Data produk mencakup nama, merek, model/tipe, kategori (1: Jam Tangan Analog, 2: Jam Tangan Digital, 3: Smartwatch), harga, stok, masa garansi (bulan), dan diskon (%).
+## Instalasi Docker
 
-### 6. Manajemen Pengguna (Owner)
-- Daftar seluruh pengguna beserta peran dan status aktifnya.
-- Tambah pengguna baru, ubah nama lengkap, peran, password, serta aktifkan atau nonaktifkan akun pengguna lain.
+1. Untuk instalasi baru, salin templat konfigurasi jika berkas tujuan belum ada.
 
-### 7. Laporan Harian dan Ekspor PDF (Owner)
-- Ringkasan penjualan berdasarkan tanggal: total transaksi, pendapatan, diskon, pajak, barang terjual, jumlah retur, dan total refund retur.
-- Daftar produk terlaris, sisa stok per produk, detail retur barang, dan daftar transaksi pada tanggal terpilih.
-- Ekspor laporan harian ke dokumen PDF menggunakan `jsPDF` dan `jspdf-autotable`.
+   ```bash
+   cp -n .env.example .env
+   ```
 
-### 8. Skema Basis Data (PostgreSQL)
-- 4 tabel utama: `users`, `products`, `transactions` (item disimpan dalam kolom `JSONB`), dan `returns` (entitas lemah dengan primary key `(transaction_id, return_number)` dan item dalam kolom `JSONB`).
-- 3 view pelaporan: `stock_by_category_view`, `sales_report_view`, dan `returns_report_view`.
+2. Isi `.env` sesuai tabel berikut. Jalankan `openssl rand -hex 32` dua kali untuk memperoleh dua nilai acak yang berbeda. Simpan berkas ini hanya di server.
 
-## Stack Teknologi
+   | Variabel | Penggunaan |
+   | --- | --- |
+   | `POSTGRES_DB` | Nama basis data, secara bawaan `midnight_meridian` |
+   | `POSTGRES_USER` | Pengguna PostgreSQL, secara bawaan `postgres` |
+   | `POSTGRES_PASSWORD` | Kata sandi PostgreSQL, wajib diisi |
+   | `JWT_SECRET` | Kunci penandatanganan sesi, wajib diisi |
+   | `JWT_EXPIRES_IN` | Masa berlaku token, secara bawaan `8h` |
 
-| Lapisan | Teknologi |
-|---------|-----------|
-| Frontend | React 18, Vite 5, Tailwind CSS 3, React Router DOM 6, Axios, React Hot Toast |
-| Ekspor PDF | jsPDF, jspdf-autotable |
-| Backend | Node.js 18+, Express.js 4, pg, jsonwebtoken, bcryptjs, cors, dotenv |
-| Basis Data | PostgreSQL 15 |
-| Container & Web Server | Docker, Docker Compose, Nginx 1.25 |
+3. Pastikan port 1644, 5000, dan 5432 tersedia. Periksa konfigurasi dan jalankan layanan.
 
-## Prasyarat Instalasi
+   ```bash
+   docker compose config -q
+   docker compose up --build -d
+   docker compose ps
+   ```
 
-### Menjalankan dengan Docker
-- Docker dan Docker Compose terpasang dan aktif.
-- Port `1644` (frontend), `5000` (backend API), dan `5432` (PostgreSQL) tersedia.
+4. Setelah API siap, buat kode untuk [akun pertama](#akun-pertama) dari terminal administrator.
 
-### Menjalankan secara Lokal (Development)
-- Node.js versi 18 atau lebih baru dan npm.
-- PostgreSQL 15 terpasang dan berjalan pada port `5432`.
+   ```bash
+   docker compose exec backend npm run --silent setup-code
+   ```
 
-## Konfigurasi Environment
+Buka [aplikasi](http://localhost:1644). Nginx menyajikan antarmuka dan meneruskan permintaan `/api` ke Express. Port API dan PostgreSQL di host hanya terikat ke alamat loopback. Gunakan HTTPS dan batasi akses jaringan sebelum menggunakan aplikasi di luar mesin lokal.
 
-Untuk menjalankan backend secara lokal, buat berkas `backend/.env` (berkas ini diabaikan oleh `.gitignore`) dengan mengacu pada variabel di `.env.example` serta variabel koneksi basis data berikut. Jangan pernah menyimpan kredensial asli atau rahasia produksi ke dalam repositori Git.
+Untuk menghentikan layanan, jalankan `docker compose down`. Data tetap berada di volume `postgres_data`.
 
-```env
-PORT=5000
-NODE_ENV=development
+## Pengembangan lokal
+
+Buat basis data baru dengan pengguna PostgreSQL yang memiliki izin membuat basis data. Sesuaikan nama pengguna dan alamat server bila perlu.
+
+```bash
+createdb -h localhost -U postgres midnight_meridian
+psql -h localhost -U postgres -d midnight_meridian -v ON_ERROR_STOP=1 -f backend/database/init.sql
+npm --prefix backend ci
+npm --prefix frontend ci
+```
+
+Buat `backend/.env`. Lengkapi dua nilai kosong dengan kata sandi pengguna PostgreSQL yang berlaku dan kunci JWT acak. Berkas ini dibaca langsung oleh Express. Berkas `.env` di direktori utama digunakan oleh Compose.
+
+```dotenv
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=midnight_meridian
 DB_USER=postgres
-DB_PASSWORD=isi_password_database
-JWT_SECRET=ganti_dengan_secret_yang_aman_minimal_32_karakter
+DB_PASSWORD=
+JWT_SECRET=
 JWT_EXPIRES_IN=8h
+PORT=5000
+NODE_ENV=development
 ```
 
-Variabel environment utama yang digunakan aplikasi:
-
-| Variabel | Komponen | Keterangan | Contoh Placeholder |
-|----------|----------|------------|--------------------|
-| `PORT` | Backend | Port server Express | `5000` |
-| `NODE_ENV` | Backend | Mode environment (`development` atau `production`) | `development` |
-| `DB_HOST` | Backend | Host PostgreSQL (`db` saat memakai Docker) | `localhost` |
-| `DB_PORT` | Backend | Port PostgreSQL | `5432` |
-| `DB_NAME` | Backend | Nama basis data PostgreSQL | `midnight_meridian` |
-| `DB_USER` | Backend | Username PostgreSQL | `postgres` |
-| `DB_PASSWORD` | Backend | Kata sandi pengguna PostgreSQL | `isi_password_database` |
-| `JWT_SECRET` | Backend | Kunci rahasia penandatanganan JWT (minimal 32 karakter) | `ganti_dengan_secret_yang_aman_minimal_32_karakter` |
-| `JWT_EXPIRES_IN` | Backend | Masa berlaku token JWT | `8h` |
-| `POSTGRES_DB` | Docker DB | Nama database awal pada container PostgreSQL | `midnight_meridian` |
-| `POSTGRES_USER` | Docker DB | Username awal pada container PostgreSQL | `postgres` |
-| `POSTGRES_PASSWORD` | Docker DB | Kata sandi awal pada container PostgreSQL | `isi_password_database` |
-| `VITE_API_URL` | Frontend | URL referensi backend lokal saat development (opsional; Vite dev server mem-proxy `/api` ke `http://localhost:5000`) | `http://localhost:5000` |
-
-## Cara Menjalankan
-
-### 1. Menggunakan Docker Compose
+Terbitkan kode sekali pakai lalu jalankan API.
 
 ```bash
-# Masuk ke direktori proyek
-cd POS-System-ColProj
-
-# Build dan jalankan seluruh service di background
-docker compose up --build -d
-
-# Pantau log container (opsional)
-docker compose logs -f
+npm --prefix backend run --silent setup-code
+npm --prefix backend run dev
 ```
 
-Alamat akses setelah seluruh container aktif:
-- Aplikasi Frontend: `http://localhost:1644`
-- Backend API: `http://localhost:5000/api`
-- PostgreSQL: `localhost:5432`
-
-Untuk menghentikan container:
+Jalankan antarmuka dari terminal kedua.
 
 ```bash
-# Menghentikan container tanpa menghapus data volume
-docker compose down
-
-# Menghentikan container beserta volume database
-docker compose down -v
+npm --prefix frontend run dev
 ```
 
-Catatan keamanan: sebelum menjalankan Docker Compose di lingkungan non-lokal, ubah variabel `POSTGRES_PASSWORD`, `DB_PASSWORD`, dan `JWT_SECRET` di `docker-compose.yml` agar tidak memakai nilai bawaan pengembangan.
+Buka [aplikasi lokal](http://localhost:3000). Vite meneruskan `/api` ke `http://localhost:5000`. Jika port Express diubah, sesuaikan juga target proksi di `frontend/vite.config.js`. Gunakan `npm --prefix backend start` untuk menjalankan API tanpa pemuatan ulang otomatis.
 
-### 2. Menjalankan secara Lokal (Development)
+## Akun pertama
 
-#### a. Inisialisasi Basis Data
+1. Buka aplikasi dari perangkat tepercaya. Sistem akan mengarahkan Anda ke `/setup`.
+2. Masukkan kode yang diterbitkan di terminal server. Jangan menyalin kode ke repositori, tangkapan layar, atau variabel lingkungan frontend.
+3. Isi nama lengkap dan nama pengguna sepanjang 3–50 karakter. Gunakan huruf Latin tanpa aksen, angka, titik, garis bawah, atau tanda hubung.
+4. Masukkan kata sandi minimal 12 karakter dan maksimal 72 bita, lalu ulangi. Pilih **Buat akun pemilik**.
+5. Masuk dengan akun tersebut. Buka **Produk** dan **Pengguna** untuk menyiapkan toko.
+
+Jika kode hilang sebelum pendaftaran selesai, ulangi perintah `setup-code`. Kode sebelumnya langsung kedaluwarsa. Server hanya menyimpan ringkasan SHA-256 kode. Server memeriksa kode dan mengunci baris instalasi selama pembuatan akun. Peran pemilik ditetapkan oleh server dan kata sandi disimpan sebagai hash bcrypt.
+
+<details>
+<summary>Penyiapan, halaman masuk, dan dasbor kosong</summary>
+
+![Formulir pemilik pertama](docs/screenshots/01-setup.png)
+![Halaman masuk](docs/screenshots/02-login.png)
+![Dasbor sebelum ada produk atau penjualan](docs/screenshots/16-empty-dashboard.png)
+
+</details>
+
+### Inisialisasi dan pembaruan instalasi lama
+
+PostgreSQL menjalankan `backend/database/init.sql` saat volume Docker masih baru. Skrip menyediakan tabel pengguna, produk, transaksi dan retur, beserta tiga tampilan pelaporan. Definisi kategori analog, digital, dan jam pintar tetap tersedia meskipun katalog kosong.
+
+Saat mulai, API menyiapkan tabel penanda `installation`. Akun yang sudah ada, termasuk akun nonaktif, menutup penyiapan awal. Setelah berhasil, penyiapan tetap tertutup meskipun semua akun dinonaktifkan. Penerbitan kode juga ditolak.
+
+Untuk memperbarui instalasi lama, cadangkan data terlebih dahulu. Pertahankan nama proyek Compose, volume, nama basis data, pengguna, dan kata sandi PostgreSQL yang sama. Isi konfigurasi baru sebelum menjalankan ulang Compose. Mengganti nilai di `.env` tidak mengubah kata sandi dalam volume yang sudah ada. Gunakan kunci JWT privat baru jika kunci lama pernah dibagikan. Pergantian kunci mengakhiri sesi lama. Tinjau akun lama yang masih aktif dan ubah kata sandi yang pernah digunakan untuk demonstrasi.
+
+## Panduan penggunaan
+
+Semua tangkapan layar berasal dari aplikasi yang berjalan dengan data fiktif di basis data uji terpisah. Data tersebut tidak dimuat saat instalasi.
+
+### Pemilik
+
+- **Dasbor** menampilkan pendapatan, jumlah transaksi, unit terjual, produk aktif, lima transaksi terbaru, dan stok yang tersisa paling banyak lima unit.
+- **Produk** → **Tambah produk**. Isi nama, merek, kategori, harga, stok, garansi, dan diskon. Model bersifat opsional. Produk yang dinonaktifkan keluar dari katalog aktif dan tetap tercatat pada penjualan sebelumnya.
+- **Pengguna** → **Tambah pengguna**. Pilih peran **Kasir**, isi identitas dan kata sandi, lalu simpan. Gunakan tombol ubah untuk mengganti kata sandi. Kosongkan kedua kolom kata sandi untuk mempertahankannya. Sistem melindungi akun pemilik aktif terakhir.
+
+<details>
+<summary>Katalog dan formulir produk</summary>
+
+![Katalog dengan stok dan harga jual](docs/screenshots/09-produk.png)
+![Perubahan data dan pratinjau harga](docs/screenshots/10-produk-form.png)
+
+</details>
+
+<details>
+<summary>Daftar akun dan pembuatan pengguna</summary>
+
+![Peran dan status pengguna](docs/screenshots/11-pengguna.png)
+![Formulir akun kasir](docs/screenshots/12-pengguna-form.png)
+
+</details>
+
+### Penjualan
+
+Masuk sebagai kasir. Cari nama, merek, atau model, lalu pilih produk untuk memasukkannya ke keranjang. Atur jumlah sesuai stok. Diskon produk dihitung sebelum pajak 10%. Masukkan uang yang diterima atau pilih **Uang pas**. Periksa kembalian dan pilih **Proses transaksi**. Setelah transaksi tersimpan, pilih **Cetak struk** atau **Transaksi baru**.
+
+![Keranjang dan perincian pembayaran](docs/screenshots/05-transaksi-cart.png)
+
+<details>
+<summary>Pemilihan produk dan struk</summary>
+
+![Katalog kasir](docs/screenshots/04-transaksi.png)
+![Struk setelah pembayaran](docs/screenshots/06-transaksi-receipt.png)
+
+</details>
+
+### Retur barang
+
+Masukkan nomor transaksi lengkap dari struk. Pilih produk, jumlah yang masih dapat diretur, kondisi barang, jenis retur, dan alasan. Periksa nilai retur sebelum mengonfirmasi. Nilai dihitung dari harga satuan awal. Potongan untuk barang rusak sebesar 30%. Retur yang disetujui mengembalikan stok barang asal. Untuk penukaran, stok barang pengganti perlu disesuaikan secara terpisah.
+
+<details>
+<summary>Pencarian, perhitungan, konfirmasi, dan hasil retur</summary>
+
+![Pencarian nomor transaksi](docs/screenshots/07-retur.png)
+![Potongan kondisi rusak](docs/screenshots/08-retur-detail.png)
+![Konfirmasi penukaran](docs/screenshots/20-retur-confirm.png)
+![Status retur penuh](docs/screenshots/17-retur-success.png)
+
+</details>
+
+### Laporan harian
+
+Pilih tanggal lalu tekan **Unduh PDF**. Daftar transaksi dan hitungan transaksi di dasbor mencakup retur penuh. Ringkasan penjualan harian, pendapatan, unit terjual, dan produk terlaris mengecualikan transaksi yang sudah diretur penuh. Transaksi dengan retur sebagian tetap dihitung sesuai penjualan asal. Nilai retur ditampilkan terpisah menurut tanggal pemrosesan. Kolom diskon transaksi menunjukkan diskon tingkat transaksi. Diskon produk sudah tercermin dalam subtotal barang. Stok menunjukkan persediaan terkini.
+
+<details>
+<summary>Ringkasan keuangan dan daftar transaksi</summary>
+
+![Laporan harian pemilik](docs/screenshots/13-laporan.png)
+
+</details>
+
+<details>
+<summary>Navigasi, dasbor, katalog, dan keranjang di ponsel</summary>
+
+![Menu ponsel](docs/screenshots/19-mobile-menu.png)
+![Dasbor ponsel](docs/screenshots/14-mobile-dashboard.png)
+![Katalog ponsel](docs/screenshots/15-mobile-transaksi.png)
+![Pembayaran ponsel](docs/screenshots/18-mobile-cart.png)
+
+</details>
+
+## Pengujian
+
+Setelah memasang dependensi dengan `npm ci` pada kedua direktori, jalankan pengujian HTTP dengan simulasi PostgreSQL, pengujian validasi, serta pengujian keranjang dan perhitungan.
 
 ```bash
-psql -U postgres -c "CREATE DATABASE midnight_meridian;"
-psql -U postgres -d midnight_meridian -f backend/database/init.sql
+npm --prefix backend test
+npm --prefix frontend test
 ```
 
-#### b. Menjalankan Backend
+Untuk pengujian integrasi PostgreSQL, gunakan server uji terpisah dengan konfigurasi koneksi backend yang sesuai. Contoh berikut menggunakan pengguna lokal `postgres` dan basis data khusus pengujian.
 
 ```bash
-cd backend
-npm install
-npm run seed
-npm run dev
+createdb -h localhost -U postgres mm_test_pos
+DB_NAME=mm_test_pos npm --prefix backend run test:postgres
 ```
 
-Skrip `npm run seed` membuat akun awal (`owner`, `kasir1`, dan `kasir2`) sebagaimana didefinisikan di `backend/database/seed.js` apabila username belum ada di database. Segera ubah kata sandi bawaan setelah masuk ke sistem.
+Skrip mensyaratkan awalan `mm_test_`, membuat skema acak, lalu membersihkan skema tersebut. Pengujian mencakup instalasi kosong, pendaftaran serentak, autentikasi, pembatasan akses, transaksi, retur, dan kompatibilitas data lama.
 
-Backend API berjalan di `http://localhost:5000`. Untuk menjalankan mode produksi tanpa nodemon, gunakan `npm start`.
-
-#### c. Menjalankan Frontend
+### Build produksi
 
 ```bash
-cd frontend
-npm install
-npm run dev
+npm --prefix frontend run build
+docker compose config -q
+docker compose build
 ```
 
-Aplikasi frontend development berjalan di `http://localhost:3000` dan meneruskan permintaan `/api` ke `http://localhost:5000`.
+Vite menghasilkan berkas statis di `frontend/dist/`. Untuk menjalankan hasil build dengan proksi API, gunakan layanan Nginx dalam Compose.
 
-## Pengujian dan Build Produksi
-
-### Pengujian (Tests)
-
-Pengujian otomatis menggunakan `node --test` bawaan Node.js (pengujian API backend menggunakan mock koneksi database `pg` sehingga dapat dijalankan tanpa server PostgreSQL aktif):
-
-```bash
-# Pengujian unit dan integrasi HTTP backend
-cd backend
-npm test
-
-# Pengujian fungsi utilitas frontend
-cd frontend
-npm test
-```
-
-### Build Produksi Frontend
-
-```bash
-cd frontend
-npm run build
-```
-
-Hasil build statis tersimpan di direktori `frontend/dist`. Untuk meninjau hasil build secara lokal, jalankan `npm run preview`.
-
-## Struktur Proyek
+## Struktur proyek
 
 ```text
-POS-System-ColProj/
-├── .env.example
-├── .gitignore
-├── LICENSE
-├── README.md
-├── docker-compose.yml
-├── backend/
-│   ├── Dockerfile
-│   ├── package.json
-│   ├── server.js
-│   ├── config/
-│   │   └── db.js
-│   ├── constants/
-│   │   └── categories.js
-│   ├── controllers/
-│   │   ├── authController.js
-│   │   ├── categoryController.js
-│   │   ├── dashboardController.js
-│   │   ├── productController.js
-│   │   ├── reportController.js
-│   │   ├── returnController.js
-│   │   ├── transactionController.js
-│   │   └── userController.js
-│   ├── database/
-│   │   ├── init.sql
-│   │   └── seed.js
-│   ├── middleware/
-│   │   ├── auth.js
-│   │   └── roleCheck.js
-│   ├── routes/
-│   │   ├── auth.js
-│   │   ├── categories.js
-│   │   ├── dashboard.js
-│   │   ├── products.js
-│   │   ├── reports.js
-│   │   ├── returns.js
-│   │   ├── transactions.js
-│   │   └── users.js
-│   ├── tests/
-│   │   ├── api.test.js
-│   │   └── validators.test.js
-│   └── utils/
-│       └── validators.js
-└── frontend/
-    ├── .dockerignore
-    ├── Dockerfile
-    ├── index.html
-    ├── nginx.conf
-    ├── package.json
-    ├── postcss.config.js
-    ├── tailwind.config.js
-    ├── vite.config.js
-    ├── public/
-    │   └── logo.jpeg
-    ├── src/
-    │   ├── App.jsx
-    │   ├── index.css
-    │   ├── main.jsx
-    │   ├── api/
-    │   │   └── client.js
-    │   ├── components/
-    │   │   ├── Layout.jsx
-    │   │   ├── ProtectedRoute.jsx
-    │   │   └── Sidebar.jsx
-    │   ├── context/
-    │   │   └── AuthContext.jsx
-    │   ├── pages/
-    │   │   ├── Dashboard.jsx
-    │   │   ├── Laporan.jsx
-    │   │   ├── Login.jsx
-    │   │   ├── Pengguna.jsx
-    │   │   ├── Produk.jsx
-    │   │   ├── Retur.jsx
-    │   │   └── Transaksi.jsx
-    │   └── utils/
-    │       └── format.js
-    └── tests/
-        └── format.test.js
+backend/
+  config/           Koneksi PostgreSQL
+  constants/        Kategori jam tangan
+  controllers/      Logika API dan perhitungan
+  database/         Skema SQL, penanda instalasi, dan penerbitan kode
+  middleware/       Autentikasi dan pemeriksaan peran
+  routes/           Rute Express
+  tests/            Pengujian HTTP, validasi, dan PostgreSQL
+  utils/            Validasi dan pembulatan
+  server.js         Titik masuk API
+frontend/
+  public/           Logo toko
+  src/              Halaman, komponen, konteks sesi, klien API, dan utilitas
+  tests/            Pengujian keranjang dan format
+  nginx.conf        Proksi API dan perutean aplikasi
+docs/screenshots/   Tangkapan layar aplikasi
+docker-compose.yml  Layanan db, backend, dan frontend
 ```
+
+## Pemecahan masalah
+
+| Gejala | Langkah pemeriksaan |
+| --- | --- |
+| Compose menolak konfigurasi | Periksa nilai wajib di `.env` dan jalankan `docker compose config -q`. |
+| API belum siap | Periksa `docker compose logs backend db` dan buka `http://localhost:5000/api/health`. Pada instalasi lokal, pastikan skema sudah dibuat dan pengguna basis data dapat membuat tabel. |
+| Kode penyiapan ditolak | Gunakan kode terbaru dari server yang terhubung ke basis data yang sama. Jika akun sudah ada, gunakan halaman masuk. |
+| Data lama tidak terlihat | Periksa proyek Compose, volume, dan konfigurasi koneksi sebelum membuat akun atau data apa pun. |
+| Sambungan terputus saat pembayaran | Periksa riwayat transaksi bersama pemilik sebelum mengulangi pembayaran. |
 
 ## Lisensi
 
-Proyek ini menggunakan lisensi MIT sebagaimana tercantum pada berkas [LICENSE](LICENSE).
+Midnight Meridian menggunakan [Lisensi MIT](LICENSE).
