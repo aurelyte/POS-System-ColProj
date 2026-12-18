@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
@@ -20,12 +20,15 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/setup" element={<Login setup />} />
 
       <Route
         path="/dashboard"
         element={
           <ProtectedRoute ownerOnly>
-            <Layout><Dashboard /></Layout>
+            <Layout>
+              <Dashboard />
+            </Layout>
           </ProtectedRoute>
         }
       />
@@ -33,7 +36,9 @@ function AppRoutes() {
         path="/transaksi"
         element={
           <ProtectedRoute>
-            <Layout><Transaksi /></Layout>
+            <Layout>
+              <Transaksi />
+            </Layout>
           </ProtectedRoute>
         }
       />
@@ -41,7 +46,9 @@ function AppRoutes() {
         path="/retur"
         element={
           <ProtectedRoute>
-            <Layout><Retur /></Layout>
+            <Layout>
+              <Retur />
+            </Layout>
           </ProtectedRoute>
         }
       />
@@ -49,7 +56,9 @@ function AppRoutes() {
         path="/produk"
         element={
           <ProtectedRoute ownerOnly>
-            <Layout><Produk /></Layout>
+            <Layout>
+              <Produk />
+            </Layout>
           </ProtectedRoute>
         }
       />
@@ -57,7 +66,9 @@ function AppRoutes() {
         path="/pengguna"
         element={
           <ProtectedRoute ownerOnly>
-            <Layout><Pengguna /></Layout>
+            <Layout>
+              <Pengguna />
+            </Layout>
           </ProtectedRoute>
         }
       />
@@ -65,13 +76,25 @@ function AppRoutes() {
         path="/laporan"
         element={
           <ProtectedRoute ownerOnly>
-            <Layout><Laporan /></Layout>
+            <Layout>
+              <Laporan />
+            </Layout>
           </ProtectedRoute>
         }
       />
 
       <Route path="/" element={<RootRedirect />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route
+        path="*"
+        element={
+          <main className="empty min-h-screen">
+            <h1>Halaman tidak ditemukan</h1>
+            <Link className="btn primary" to="/">
+              Kembali ke beranda
+            </Link>
+          </main>
+        }
+      />
     </Routes>
   );
 }

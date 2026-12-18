@@ -1,33 +1,56 @@
+import toast from 'react-hot-toast';
+import { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { CalendarDays, Menu } from 'lucide-react';
+import { Dialog, IconButton } from './UI';
 import Sidebar from './Sidebar';
-
-const PAGE_TITLES = {
-  '/dashboard': 'Dashboard',
+const titles = {
+  '/dashboard': 'Dasbor',
+  '/produk': 'Manajemen produk',
+  '/pengguna': 'Manajemen pengguna',
+  '/laporan': 'Laporan harian',
   '/transaksi': 'Transaksi',
-  '/retur': 'Retur Barang',
-  '/produk': 'Manajemen Produk',
-  '/pengguna': 'Manajemen Pengguna',
-  '/laporan': 'Laporan Harian',
+  '/retur': 'Retur barang',
 };
-
 export default function Layout({ children }) {
-  const location = useLocation();
-  const title = PAGE_TITLES[location.pathname] || 'Midnight Meridian';
-
+  const [drawer, open] = useState(false);
+  const { pathname, state } = useLocation();
+  const [date, setDate] = useState(new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setDate(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (state?.denied) toast.error('Halaman tersebut hanya dapat diakses pemilik.');
+    document.title = titles[pathname] + ' · Midnight Meridian';
+    window.scrollTo(0, 0);
+  }, [pathname, state]);
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="shell">
       <Sidebar />
-      <div className="flex-1 ml-64 flex flex-col min-h-screen overflow-hidden">
-        {/* Top header bar */}
-        <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center flex-shrink-0 no-print">
-          <h1 className="text-lg font-semibold text-gray-800">{title}</h1>
+      {drawer && (
+        <Dialog title="Menu" close={() => open(false)} variant="drawer">
+          <Sidebar close={() => open(false)} />
+        </Dialog>
+      )}
+      <main>
+        <header className="between">
+          <div className="row">
+            <IconButton icon={Menu} label="Buka menu" onClick={() => open(true)} />
+            <h1>{titles[pathname]}</h1>
+          </div>
+          <time className="row">
+            <CalendarDays />
+            {date.toLocaleDateString('id-ID', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            })}
+          </time>
         </header>
-
-        {/* Scrollable content */}
-        <main className="flex-1 overflow-y-auto">
-          {children}
-        </main>
-      </div>
+        {children}
+      </main>
     </div>
   );
 }

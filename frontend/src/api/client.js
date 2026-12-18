@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const client = axios.create({ baseURL: '/api' });
+const client = axios.create({ baseURL: '/api', timeout: 20000 });
 
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
@@ -11,13 +11,13 @@ client.interceptors.request.use((config) => {
 client.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && error.config?.url !== '/auth/login') {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      window.location.href = '/login';
+      window.location.replace('/login?expired=1');
     }
     return Promise.reject(error);
-  }
+  },
 );
 
 export default client;

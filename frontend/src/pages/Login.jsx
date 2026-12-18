@@ -1,109 +1,129 @@
-import { useState } from 'react';
-import { useNavigate, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { ArrowRight, KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { Brand } from '../components/Sidebar';
+import { Feedback, Password, ErrorText } from '../components/UI';
+import client from '../api/client';
+import { getApiErrorMessage } from '../utils/format';
 
-export default function Login() {
-  const { login, isAuthenticated, isOwner } = useAuth();
-  const navigate = useNavigate();
-
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  if (isAuthenticated) {
-    return <Navigate to={isOwner ? '/dashboard' : '/transaksi'} replace />;
-  }
-
-  const handleSubmit = async (e) => {
+export default function Login({ setup = false }) {
+  const { isAuthenticated, login } = useAuth(),
+    navigate = useNavigate();
+  const [required, setRequired] = useState(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const params = new URLSearchParams(location.search);
+  useEffect(() => {
+    document.title = (setup ? 'Penyiapan awal' : 'Masuk') + ' · Midnight Meridian';
+    if (!isAuthenticated)
+      client
+        .get('/auth/setup')
+        .then((res) => setRequired(res.data.required))
+        .catch(() => setError('Tidak dapat terhubung ke server.'));
+  }, [setup, isAuthenticated]);
+  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (required === null) return <Feedback error={error} reload={() => location.reload()} />;
+  if (required !== setup) return <Navigate replace to={required ? '/setup' : '/login'} />;
+  async function submit(e) {
     e.preventDefault();
+    if (busy) return;
+    const form = Object.fromEntries(new FormData(e.currentTarget));
     setError('');
-    if (!username.trim() || !password.trim()) {
-      setError('Username dan password wajib diisi.');
-      return;
+    if (!form.username.trim()) return setError('Masukkan nama pengguna.');
+    if (setup && form.password !== form.confirm_password)
+      return setError('Konfirmasi kata sandi tidak cocok.');
+    setBusy(true);
+    try {
+      if (setup) {
+        await client.post('/auth/setup', form);
+        setRequired(false);
+        navigate('/login?created=1', { replace: true });
+      } else {
+        const result = await login(form.username.trim(), form.password);
+        if (!result.success) setError(result.message);
+      }
+    } catch (err) {
+      if (err.response?.status === 409) setRequired(false);
+      setError(getApiErrorMessage(err, 'Penyiapan gagal. Periksa koneksi Anda.'));
+    } finally {
+      setBusy(false);
     }
-    setLoading(true);
-    const result = await login(username.trim(), password);
-    setLoading(false);
-    if (result.success) {
-      navigate('/');
-    } else {
-      setError(result.message);
-    }
-  };
-
+  }
   return (
-    <div className="min-h-screen bg-gray-900 flex items-center justify-center px-4">
-      <div className="w-full max-w-sm">
-        {/* Logo / Brand */}
-        <div className="text-center mb-8">
-          <img src="/logo.jpeg" alt="Logo" className="w-20 h-20 mx-auto rounded-full object-cover mb-4 border-2 border-indigo-400/30 shadow-md" />
-          <h1 className="text-3xl font-bold text-indigo-400">Midnight Meridian</h1>
-          <p className="text-gray-400 mt-1 text-sm">Sistem Informasi Kasir</p>
+    <main className="auth">
+      <div className="authBrand">
+        <Brand />
+        <div className="dial" aria-hidden="true">
+          <i />
+          <i />
         </div>
-
-        {/* Card */}
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
-          <h2 className="text-xl font-semibold text-gray-800 mb-6">Masuk ke Sistem</h2>
-
-          {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Username
-              </label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Masukkan username"
-                autoFocus
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Password
-              </label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan password"
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-semibold py-2.5 px-4 rounded-lg text-sm transition-colors flex items-center justify-center gap-2"
-            >
-              {loading ? (
-                <>
-                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                  </svg>
-                  Memproses...
-                </>
-              ) : (
-                'Masuk'
-              )}
-            </button>
-          </form>
-        </div>
-
-        <p className="text-center text-gray-600 text-xs mt-6">
-          &copy; 2026 Midnight Meridian. Toko Jam Tangan Terpercaya.
-        </p>
       </div>
-    </div>
+      <form className="stack" onSubmit={submit} key={String(setup)}>
+        <p className="eyebrow">Sistem kasir</p>
+        <h1>{setup ? 'Penyiapan awal' : 'Masuk ke akun'}</h1>
+        <p className="muted">
+          {setup ? 'Buat akun pemilik pertama untuk toko Anda.' : 'Gunakan akun Midnight Meridian Anda.'}
+        </p>
+        {setup ? (
+          <>
+            <label>
+              Kode penyiapan
+              <input autoFocus name="secret" type="password" autoComplete="off" required />
+              <small>Gunakan kode sekali pakai dari administrator server.</small>
+            </label>
+            <label>
+              Nama lengkap
+              <input required autoComplete="name" name="full_name" maxLength={100} />
+            </label>
+          </>
+        ) : params.has('created') ? (
+          <p className="notice" role="status">
+            Akun pemilik berhasil dibuat. Silakan masuk.
+          </p>
+        ) : params.has('expired') ? (
+          <ErrorText>Sesi berakhir. Silakan masuk kembali.</ErrorText>
+        ) : null}
+        <label>
+          Nama pengguna
+          <input
+            autoFocus={!setup}
+            name="username"
+            autoComplete="username"
+            required
+            maxLength={50}
+            pattern={setup ? '[a-zA-Z0-9._\\x2d]{3,50}' : undefined}
+          />
+          {setup && (
+            <small>3–50 karakter berupa huruf, angka, titik, garis bawah, atau tanda hubung.</small>
+          )}
+        </label>
+        <Password
+          label="Kata sandi"
+          name="password"
+          required
+          minLength={setup ? 12 : undefined}
+          autoComplete={setup ? 'new-password' : 'current-password'}
+          placeholder={setup ? 'Minimal 12 karakter' : ''}
+        />
+        {setup && <Password label="Konfirmasi kata sandi" name="confirm_password" required />}
+        <ErrorText>{error}</ErrorText>
+        <button className="btn primary" disabled={busy}>
+          {busy ? (
+            'Memproses…'
+          ) : setup ? (
+            <>
+              <KeyRound />
+              Buat akun pemilik
+            </>
+          ) : (
+            <>
+              Masuk
+              <ArrowRight />
+            </>
+          )}
+        </button>
+      </form>
+    </main>
   );
 }
