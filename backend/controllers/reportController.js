@@ -57,6 +57,7 @@ const getDailyReport = async (req, res) => {
            t.transaction_number,
            u.full_name AS processed_by_name,
            r.return_type,
+           r.return_reason,
            r.total_refund_amount,
            r.status,
            r.items,
